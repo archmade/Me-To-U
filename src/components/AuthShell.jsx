@@ -10,7 +10,7 @@ export default function AuthShell({
   children,
 }) {
   return (
-    <main className="flex-1 px-4 pb-14 pt-28 sm:px-6 sm:pb-20 sm:pt-32">
+    <main className="flex-1 px-3 pb-14 pt-28 sm:px-6 sm:pb-20 sm:pt-32">
       <div className={`reveal mx-auto w-full ${width}`}>
         <div className="relative">
           <div
@@ -18,8 +18,8 @@ export default function AuthShell({
             className="absolute -inset-5 -z-10 rounded-[3rem] bg-[radial-gradient(70%_70%_at_50%_50%,rgba(243,188,212,0.3),rgba(207,192,247,0.2)_55%,transparent_80%)] blur-2xl"
           />
 
-          <div className="rounded-[2rem] border border-white/80 bg-white/60 p-2 shadow-[0_40px_80px_-50px_rgba(61,32,71,0.6)] backdrop-blur-xl">
-            <div className="rounded-[1.65rem] border border-white/70 bg-white/35 px-5 py-8 sm:px-9 sm:py-10">
+          <div className="rounded-[2rem] sm:border sm:border-white/80 sm:bg-white/60 sm:p-2 sm:shadow-[0_40px_80px_-50px_rgba(61,32,71,0.6)] sm:backdrop-blur-xl">
+            <div className="rounded-[1.65rem] border border-white/80 bg-white/60 px-4 py-8 shadow-[0_40px_80px_-50px_rgba(61,32,71,0.6)] backdrop-blur-xl sm:border-white/70 sm:bg-white/35 sm:px-9 sm:py-10 sm:shadow-none sm:backdrop-blur-none">
               <div className="text-center">
                 <HeartMark className="mx-auto size-11 rounded-[15px]" />
 
