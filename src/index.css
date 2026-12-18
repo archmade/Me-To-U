@@ -1,0 +1,155 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    sans-serif;
+  --font-display: "Cormorant Garamond", ui-serif, Georgia, "Times New Roman",
+    serif;
+
+  --color-blush-50: #fff8fb;
+  --color-blush-100: #fdeef5;
+  --color-blush-200: #f9dbe8;
+  --color-blush-300: #f3bcd4;
+  --color-blush-400: #e894b8;
+  --color-blush-500: #d96b98;
+  --color-blush-600: #c14e7d;
+
+  --color-lilac-50: #f9f7ff;
+  --color-lilac-100: #f1ecff;
+  --color-lilac-200: #e4dafc;
+  --color-lilac-300: #cfc0f7;
+  --color-lilac-400: #b39cef;
+  --color-lilac-500: #9575dd;
+
+  --color-plum-300: #bdaac9;
+  --color-plum-400: #9a86a8;
+  --color-plum-500: #7e6b8c;
+  --color-plum-600: #63536f;
+  --color-plum-700: #4e3f5a;
+  --color-plum-800: #3a2c46;
+  --color-plum-900: #2b2033;
+}
+
+@layer base {
+  body {
+    @apply bg-blush-50 font-sans text-plum-700 antialiased;
+  }
+
+  ::selection {
+    @apply bg-blush-200 text-plum-900;
+  }
+
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus {
+    -webkit-text-fill-color: #2b2033;
+    -webkit-box-shadow: 0 0 0 1000px #ffffff inset;
+    transition: background-color 5000s ease-in-out 0s;
+  }
+}
+
+/* ---------- Floating hearts ---------- */
+
+@keyframes heart-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6vh, 0) scale(0.7) rotate(-10deg);
+  }
+  12% {
+    opacity: var(--heart-peak, 0.4);
+  }
+  72% {
+    opacity: calc(var(--heart-peak, 0.4) * 0.7);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--heart-drift, 40px), -110vh, 0) scale(1.08)
+      rotate(10deg);
+  }
+}
+
+@layer components {
+  .heart {
+    position: absolute;
+    bottom: -16vh;
+    animation-name: heart-rise;
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+    will-change: transform, opacity;
+  }
+}
+
+/* ---------- Entrance reveal ---------- */
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+    filter: blur(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@layer components {
+  .reveal {
+    animation: rise-in 0.95s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+/* ---------- Toast ---------- */
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@layer components {
+  .toast-in {
+    animation: toast-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+/* ---------- Soft pulse (logo glow) ---------- */
+
+@keyframes soft-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.12);
+  }
+}
+
+@layer components {
+  .soft-pulse {
+    animation: soft-pulse 5.5s ease-in-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal,
+  .toast-in {
+    animation: none;
+  }
+
+  .heart {
+    display: none;
+  }
+
+  .soft-pulse {
+    animation: none;
+  }
+}

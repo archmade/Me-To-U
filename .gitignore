@@ -1,0 +1,21 @@
+node_modules
+dist
+dist-ssr
+*.local
+
+# Environment variables — never commit real values
+.env
+.env.*
+!.env.example
+
+.DS_Store
+Thumbs.db
+
+.vscode/*
+!.vscode/extensions.json
+.idea
+
+# Vercel / Supabase CLI local metadata
+.vercel
+supabase/.temp
+supabase/.branches
