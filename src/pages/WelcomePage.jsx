@@ -80,14 +80,18 @@ export default function WelcomePage({ onNotify }) {
     }
   }, [loading, user]);
 
-  const coupleComplete = Boolean(couple && couple.memberCount >= 2);
+  // A space with one member is still a real space. The owner may open it
+  // before their partner accepts the invitation; only people without a
+  // space at all are sent back to onboarding.
+  const hasCouple = Boolean(couple);
+  const partnerConnected = Boolean(couple && couple.memberCount >= 2);
 
   useEffect(() => {
     if (loading || profileLoading || coupleLoading) return;
     if (!user) return;
     if (profileError || coupleError) return;
 
-    if (!coupleComplete) {
+    if (!hasCouple) {
       navigate("/onboarding", { replace: true });
     }
   }, [
@@ -95,7 +99,7 @@ export default function WelcomePage({ onNotify }) {
     profileLoading,
     coupleLoading,
     user,
-    coupleComplete,
+    hasCouple,
     profileError,
     coupleError,
   ]);
@@ -155,7 +159,7 @@ export default function WelcomePage({ onNotify }) {
     );
   }
 
-  if (!coupleComplete) {
+  if (!couple) {
     return <AuthLoader label="Opening your private space…" />;
   }
 
@@ -335,7 +339,11 @@ export default function WelcomePage({ onNotify }) {
           </span>
         </>
       }
-      subtitle="A quiet corner that belongs to two people. A door closed behind you both."
+      subtitle={
+        partnerConnected
+          ? "A quiet corner that belongs to two people. A door closed behind you both."
+          : "A quiet corner made for two. Settle in — your person can join whenever they're ready."
+      }
       width="max-w-2xl"
       securityNote="Exactly two members can exist in this space, enforced by the database and its Row Level Security policies."
     >
@@ -357,7 +365,10 @@ export default function WelcomePage({ onNotify }) {
                 {couple.name || "Our little world"}
               </p>
               <p className="mt-1 text-[11.5px] text-plum-500">
-                Together since {joinedLabel(couple.createdAt) || "today"} · 2 of 2 seats filled
+                {partnerConnected ? "Together since" : "Your space began"}{" "}
+                {joinedLabel(couple.createdAt) || "today"} · {couple.memberCount} of 2
+                seats filled
+                {partnerConnected ? "" : " · waiting for your person"}
               </p>
             </div>
 
