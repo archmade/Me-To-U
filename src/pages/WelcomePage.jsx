@@ -7,9 +7,11 @@ import Field from "../components/Field";
 import Notice from "../components/Notice";
 import Spinner from "../components/Spinner";
 import {
+  ArrowRight,
   Camera,
   Heart,
   Lock,
+  Message,
   Sparkle,
   User,
   Users,
@@ -412,6 +414,36 @@ export default function WelcomePage({ onNotify }) {
                 </div>
               );
             })}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-white/80 bg-gradient-to-br from-blush-50/80 via-white/55 to-lilac-50/75 px-4 py-4">
+          <div className="flex items-center gap-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-white/75 shadow-sm ring-1 ring-white">
+              <Message className="size-4 text-blush-500" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] font-medium uppercase tracking-[0.24em] text-plum-400">
+                Messages
+              </p>
+              <p className="mt-0.5 text-[13px] font-medium text-plum-800">
+                {partnerConnected
+                  ? "Words only you two can read"
+                  : "Your private messages"}
+              </p>
+              <p className="mt-0.5 text-[11.5px] leading-relaxed text-plum-500">
+                {partnerConnected
+                  ? `A quiet thread between you and ${partnerName}.`
+                  : "They open as soon as your person joins your space."}
+              </p>
+            </div>
+            <Link
+              to="/messages"
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-[linear-gradient(115deg,#c14e7d_0%,#a25ba8_55%,#7d63cf_100%)] px-4 text-[12.5px] font-medium tracking-[0.01em] text-white shadow-[0_16px_34px_-16px_rgba(146,74,138,0.75)] transition-all duration-300 hover:-translate-y-0.5 hover:brightness-[1.05] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lilac-400"
+            >
+              {partnerConnected ? "Open" : "View"}
+              <ArrowRight className="size-3.5" />
+            </Link>
           </div>
         </div>
 

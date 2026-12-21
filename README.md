@@ -44,6 +44,24 @@ inviter. Tokens expire after 24 hours, are single-use, and are retired when a
 new link is created. The database also enforces one space per person and a
 maximum of two members per space.
 
+## Private messages
+
+Each couple space has a private thread at `/messages`, linked from the
+dashboard and the navigation bar. Messages are text only, up to 2,000
+characters, and are readable and sendable only by the current members of that
+space:
+
+- `couple_messages` has Row Level Security enabled; the only policy allows
+  `SELECT` for authenticated members of the message's `couple_id`.
+- There are no direct `INSERT`, `UPDATE`, or `DELETE` grants on the table.
+  Sending goes through the `send_couple_message()` RPC, which re-checks
+  membership, forces the sender to `auth.uid()`, and trims/validates the body.
+- `get_couple_messages()` returns newest-first pages for members only.
+- New messages are delivered live over Supabase Realtime (Postgres Changes on
+  `couple_messages`); Realtime applies the same RLS policy per subscriber.
+- A solo owner can open `/messages`, but the composer stays locked until their
+  partner joins the space.
+
 ## Local setup
 
 1. Install dependencies:
@@ -62,11 +80,14 @@ maximum of two members per space.
 3. In the Supabase Dashboard, open **SQL Editor** and run, in order:
    - `supabase/schema.sql` (if it has not already been run)
    - `supabase/onboarding.sql`
+   - `supabase/messaging.sql`
 
    The onboarding SQL creates the couple and invitation tables, RPCs,
    Row Level Security policies, the two-member maximum trigger, and the private
-   `avatars` storage bucket. Both files are idempotent; if you already ran an
-   earlier version, run them both again to pick up the latest policies.
+   `avatars` storage bucket. The messaging SQL creates `couple_messages`,
+   its policies and RPCs, and adds the table to the `supabase_realtime`
+   publication. All three files are idempotent; if you already ran an earlier
+   version, run them again to pick up the latest policies.
 
    To confirm everything applied, open `supabase/verify.sql`, paste it into a
    new SQL Editor query, and run it. Every table and function should show
@@ -131,6 +152,7 @@ but the app's database objects have not been created in it.
 | “We couldn't check that username right now…” | `is_username_available()` | Run `supabase/schema.sql` |
 | Username sign-in says it is unavailable | `sign-in-with-username` Edge Function | Deploy it using step 4 above |
 | Avatar upload fails | private `avatars` storage bucket | Run `supabase/onboarding.sql` |
+| “Private messaging isn't set up yet…” | `couple_messages`, its RPCs, or Realtime publication | Run `supabase/messaging.sql` |
 
 The app now logs the real Supabase error code, message, details, and hint to the
 browser console in development. It never logs passwords, tokens, or emails.
@@ -158,6 +180,12 @@ incognito window — because Supabase keeps one session per browser profile.
 7. Close the browser during onboarding and sign in again. The app should resume
    at the correct database-backed step, with the same invitation link when it is
    still valid.
+8. Open **Messages** from the dashboard or navbar in both windows. Send a
+   message from one window; it should appear instantly in the other with the
+   correct sender bubble. Reload to confirm the history persists.
+9. Sign in with a third account that belongs to a different space (or is still
+   in onboarding) and confirm it cannot read the first space's messages. A solo
+   owner should see the locked composer until their partner joins.
 
 To test an expired invitation, create one and then mark it expired in the SQL
 editor:

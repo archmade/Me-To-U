@@ -89,7 +89,7 @@ export default function ConnectedStep({ couple, user, onContinue }) {
       </Button>
 
       <p aria-live="polite" className="text-center text-[11px] text-plum-400">
-        Taking you to your dashboard in {Math.max(seconds, 0)}s
+        Taking you to your messages in {Math.max(seconds, 0)}s
       </p>
     </div>
   );

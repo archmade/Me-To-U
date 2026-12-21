@@ -13,7 +13,8 @@ from (
     ('profiles'),
     ('couple_spaces'),
     ('couple_members'),
-    ('couple_invitations')
+    ('couple_invitations'),
+    ('couple_messages')
 ) as expected(table_name)
 order by expected.table_name;
 
@@ -30,7 +31,9 @@ from (
     ('accept_couple_invitation(text)'),
     ('get_my_couple()'),
     ('is_couple_member(uuid,uuid)'),
-    ('is_couple_mate(uuid)')
+    ('is_couple_mate(uuid)'),
+    ('get_couple_messages(uuid,timestamp with time zone,uuid,integer)'),
+    ('send_couple_message(uuid,text,uuid)')
 ) as expected(signature)
 order by expected.signature;
 
@@ -49,7 +52,8 @@ select
 from pg_class
 where relnamespace = 'public'::regnamespace
   and relname in (
-    'profiles', 'couple_spaces', 'couple_members', 'couple_invitations'
+    'profiles', 'couple_spaces', 'couple_members', 'couple_invitations',
+    'couple_messages'
   )
 order by relname;
 
@@ -62,7 +66,8 @@ select
 from pg_policies
 where schemaname = 'public'
   and tablename in (
-    'profiles', 'couple_spaces', 'couple_members', 'couple_invitations'
+    'profiles', 'couple_spaces', 'couple_members', 'couple_invitations',
+    'couple_messages'
   )
 order by tablename, policyname;
 
@@ -88,3 +93,27 @@ select
     left join public.profiles p on p.id = u.id
     where p.id is null
   ) as users_without_profiles;
+
+-- 8. Private messaging -----------------------------------------
+-- anon_can_select and authenticated_can_insert should be false; only
+-- authenticated members may read (through RLS) and send (through the RPC).
+select
+  to_regclass('public.couple_messages') is not null as messages_table,
+  to_regprocedure('public.get_couple_messages(uuid,timestamp with time zone,uuid,integer)') is not null as get_couple_messages,
+  to_regprocedure('public.send_couple_message(uuid,text,uuid)') is not null as send_couple_message,
+  exists (
+    select 1
+    from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'couple_messages'
+  ) as realtime_enabled,
+  case when to_regclass('public.couple_messages') is null then null
+    else has_table_privilege('anon', 'public.couple_messages', 'select') end as anon_can_select,
+  case when to_regclass('public.couple_messages') is null then null
+    else has_table_privilege('authenticated', 'public.couple_messages', 'select') end as authenticated_can_select,
+  case when to_regclass('public.couple_messages') is null then null
+    else has_table_privilege('anon', 'public.couple_messages', 'insert') end as anon_can_insert,
+  case when to_regclass('public.couple_messages') is null then null
+    else has_table_privilege('authenticated', 'public.couple_messages', 'insert') end as authenticated_can_insert;
+

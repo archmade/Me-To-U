@@ -11,6 +11,7 @@ import RegisterPage from "./pages/RegisterPage";
 import SignInPage from "./pages/SignInPage";
 import ResetPasswordPage from "./pages/ResetPasswordPage";
 import WelcomePage from "./pages/WelcomePage";
+import MessagesPage from "./pages/MessagesPage";
 import OnboardingPage from "./pages/OnboardingPage";
 import JoinPage from "./pages/JoinPage";
 import { navigate, useRoute } from "./router";
@@ -26,6 +27,7 @@ const TITLES = {
   "/join": "Join a private space — Me to U",
   "/welcome": "Your little world — Me to U",
   "/dashboard": "Your little world — Me to U",
+  "/messages": "Messages — Me to U",
 };
 
 function NotFound() {
@@ -67,6 +69,7 @@ export default function App() {
   const isOnboarding = route === "/onboarding";
   const isJoin = route === "/join";
   const isDashboard = route === "/welcome" || route === "/dashboard";
+  const isMessages = route === "/messages";
 
   let page = <NotFound />;
   if (route === "/") page = <LandingPage />;
@@ -76,6 +79,7 @@ export default function App() {
   else if (isOnboarding) page = <OnboardingPage onNotify={setToast} />;
   else if (isJoin) page = <JoinPage onNotify={setToast} />;
   else if (isDashboard) page = <WelcomePage onNotify={setToast} />;
+  else if (isMessages) page = <MessagesPage />;
 
   const navbarVariant = isSignIn || isReset || isJoin
     ? "signin"

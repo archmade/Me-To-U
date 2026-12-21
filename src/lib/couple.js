@@ -30,6 +30,17 @@ export async function fetchCoupleState() {
   return mapCoupleRow(row);
 }
 
+/**
+ * Where an authenticated person should land after signing in.
+ * - No space yet: onboarding (profile setup, then create a space).
+ * - One member: onboarding's invitation/waiting step.
+ * - Two members: their private messages.
+ */
+export function postAuthDestination(couple) {
+  if (couple && Number(couple.memberCount) >= 2) return "/messages";
+  return "/onboarding";
+}
+
 export async function createCoupleSpace(name) {
   const { data, error } = await supabase.rpc("create_couple_space", {
     p_name: name?.trim() || null,

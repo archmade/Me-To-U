@@ -151,7 +151,7 @@ export default function OnboardingPage({ onNotify }) {
     } else if (couple && couple.memberCount >= 2) {
       if (!celebrate) {
         initialized.current = true;
-        navigate("/welcome", { replace: true });
+        navigate("/messages", { replace: true });
         return;
       }
 
@@ -194,7 +194,12 @@ export default function OnboardingPage({ onNotify }) {
           return;
         }
 
-        setPhase(next.memberCount >= 2 ? "connected" : "invite");
+        if (next.memberCount >= 2) {
+          navigate("/messages", { replace: true });
+          return;
+        }
+
+        setPhase("invite");
       } catch (error) {
         logError("onboarding:create-space", error);
         setSpaceError(coupleErrorMessage(error));
@@ -210,17 +215,17 @@ export default function OnboardingPage({ onNotify }) {
     const refreshed = await refresh({ quiet: true });
     const next = refreshed ?? couple;
 
-    if (next?.memberCount >= 2) setPhase("connected");
+    if (next?.memberCount >= 2) navigate("/messages", { replace: true });
     else if (next) setPhase("invite");
     else setPhase("space");
   }, [couple, refresh, refreshProfile]);
 
   const handleConnected = useCallback(() => {
-    setPhase("connected");
+    navigate("/messages", { replace: true });
   }, []);
 
   const handleDashboard = useCallback(() => {
-    navigate("/welcome", { replace: true });
+    navigate("/messages", { replace: true });
   }, []);
 
   const handleRetryLoad = useCallback(() => {

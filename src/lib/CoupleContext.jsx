@@ -10,6 +10,7 @@ import {
 import { useAuth } from "./AuthContext";
 import { fetchCoupleState } from "./couple";
 import { logError } from "./log";
+import { navigate } from "../router";
 
 const CoupleContext = createContext(null);
 
@@ -19,14 +20,18 @@ export function CoupleProvider({ children }) {
 
   const [couple, setCouple] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadedFor, setLoadedFor] = useState(null);
   const [error, setError] = useState("");
   const requestId = useRef(0);
+  const previousMembership = useRef({ userId: null, memberCount: null });
 
   const refresh = useCallback(
     async ({ quiet = false } = {}) => {
       if (!userId) {
         requestId.current += 1;
+        previousMembership.current = { userId: null, memberCount: null };
         setCouple(null);
+        setLoadedFor(null);
         setLoading(false);
         setError("");
         return null;
@@ -35,19 +40,41 @@ export function CoupleProvider({ children }) {
       const id = requestId.current + 1;
       requestId.current = id;
 
-      if (!quiet) setLoading(true);
+      if (!quiet) {
+        setLoading(true);
+        setError("");
+      }
 
       try {
         const next = await fetchCoupleState();
         if (requestId.current !== id) return null;
 
+        const previous = previousMembership.current;
+        const becameComplete =
+          previous.userId === userId &&
+          previous.memberCount === 1 &&
+          Number(next?.memberCount) >= 2;
+
+        previousMembership.current = {
+          userId,
+          memberCount: Number(next?.memberCount) || 0,
+        };
+
         setCouple(next);
+        setLoadedFor(userId);
         setError("");
+
+        // A partner just joined the space this person was waiting in. Send
+        // both of them straight into the conversation from anywhere they
+        // happened to be watching.
+        if (becameComplete) navigate("/messages", { replace: true });
+
         return next;
       } catch (error) {
         if (requestId.current !== id) return null;
 
         logError("couple:load", error);
+        setLoadedFor(userId);
         setError(
           "We couldn't load your couple space. Check your connection and try again."
         );
@@ -63,7 +90,10 @@ export function CoupleProvider({ children }) {
     if (authLoading) return;
 
     if (!userId) {
+      requestId.current += 1;
+      previousMembership.current = { userId: null, memberCount: null };
       setCouple(null);
+      setLoadedFor(null);
       setLoading(false);
       setError("");
       return;
@@ -76,14 +106,34 @@ export function CoupleProvider({ children }) {
     if (!userId) return;
 
     const handleFocus = () => refresh({ quiet: true });
-    window.addEventListener("focus", handleFocus);
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") refresh({ quiet: true });
+    };
+    const handleOnline = () => refresh({ quiet: true });
 
-    return () => window.removeEventListener("focus", handleFocus);
+    window.addEventListener("focus", handleFocus);
+    window.addEventListener("online", handleOnline);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      window.removeEventListener("online", handleOnline);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
   }, [userId, refresh]);
 
+  // Treat membership as loading until the answer belongs to the person who is
+  // currently signed in. This closes the gap between a login state change and
+  // the membership fetch it triggers, so guards never redirect on stale data.
+  const resolvedLoading = authLoading
+    ? true
+    : userId
+      ? loading || loadedFor !== userId
+      : false;
+
   const value = useMemo(
-    () => ({ couple, loading, error, refresh }),
-    [couple, loading, error, refresh]
+    () => ({ couple, loading: resolvedLoading, error, refresh }),
+    [couple, resolvedLoading, error, refresh]
   );
 
   return (

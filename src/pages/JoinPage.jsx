@@ -104,7 +104,9 @@ export default function JoinPage({ onNotify }) {
       await acceptInvitation(token);
       await refreshCouple({ quiet: true });
       onNotify?.("You're connected. Welcome to your little world.");
-      navigate("/onboarding?celebrate=1", { replace: true });
+      // Onboarding sends complete profiles straight to /messages, and gives
+      // brand-new accounts their profile step first.
+      navigate("/onboarding", { replace: true });
     } catch (error) {
       logError("join:accept", error);
       setJoinError(coupleErrorMessage(error));
@@ -168,13 +170,13 @@ export default function JoinPage({ onNotify }) {
           </Notice>
           <Button
             onClick={() =>
-              navigate(spaceComplete ? "/welcome" : "/onboarding", {
+              navigate(spaceComplete ? "/messages" : "/onboarding", {
                 replace: true,
               })
             }
             className="w-full"
           >
-            {spaceComplete ? "Open our dashboard" : "Go to your invitation"}
+            {spaceComplete ? "Open your messages" : "Go to your invitation"}
             <ArrowRight className="size-4" />
           </Button>
         </div>

@@ -66,11 +66,11 @@ export default function Logo() {
     <Link
       to="/"
       aria-label="Me to U — home"
-      className="group flex items-center gap-2.5 rounded-full pr-1 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-lilac-400"
+      className="group flex shrink-0 items-center gap-2.5 rounded-full pr-1 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-lilac-400 max-[379px]:gap-2"
     >
-      <HeartMark className="size-9 rounded-[14px] sm:size-10" />
+      <HeartMark className="size-9 rounded-[14px] max-[379px]:size-8 max-[379px]:rounded-[13px] sm:size-10" />
 
-      <span className="font-display text-[1.4rem] leading-none tracking-[-0.01em] text-plum-900 sm:text-[1.6rem]">
+      <span className="whitespace-nowrap font-display text-[1.4rem] leading-none tracking-[-0.01em] text-plum-900 max-[379px]:text-[1.2rem] sm:text-[1.6rem]">
         Me <span className="text-blush-600 italic">to</span> U
       </span>
     </Link>

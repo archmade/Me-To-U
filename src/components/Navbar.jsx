@@ -5,6 +5,7 @@ import { withNext } from "../lib/links";
 import Logo from "./Logo";
 import Button from "./Button";
 import Spinner from "./Spinner";
+import { Message } from "./Icons";
 
 function accountDestination(to) {
   if (typeof window === "undefined") return to;
@@ -48,10 +49,10 @@ export default function Navbar({ variant = "landing", onNotify }) {
 
   return (
     <header className="fixed inset-x-0 top-0 z-40 px-3 pt-3 sm:px-5 sm:pt-5">
-      <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between gap-2 rounded-full border border-white/70 bg-white/60 px-3 shadow-[0_20px_50px_-32px_rgba(61,32,71,0.55)] backdrop-blur-xl sm:px-5">
+      <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between gap-1.5 rounded-full border border-white/70 bg-white/60 px-3 shadow-[0_20px_50px_-32px_rgba(61,32,71,0.55)] backdrop-blur-xl sm:gap-2 sm:px-5">
         <Logo />
 
-        <nav aria-label="Account" className="flex items-center gap-1">
+        <nav aria-label="Account" className="flex items-center gap-0.5 sm:gap-1">
           {loading ? null : user ? (
             <>
               <span className="hidden max-w-[10rem] truncate px-2 text-[12.5px] text-plum-600 md:inline">
@@ -59,8 +60,17 @@ export default function Navbar({ variant = "landing", onNotify }) {
               </span>
               <Button
                 variant="quiet"
+                onClick={() => navigate("/messages")}
+                aria-label="Messages"
+                className="h-10 px-3 text-[13px] max-sm:px-2 max-sm:text-[12.5px] sm:h-11 sm:px-4 sm:text-sm"
+              >
+                <Message className="size-4" />
+                <span className="hidden sm:inline">Messages</span>
+              </Button>
+              <Button
+                variant="quiet"
                 onClick={() => navigate("/welcome")}
-                className="h-10 px-3 text-[13px] sm:h-11 sm:px-4 sm:text-sm"
+                className="h-10 px-3 text-[13px] max-sm:px-2 max-sm:text-[12.5px] sm:h-11 sm:px-4 sm:text-sm"
               >
                 <span className="sm:hidden">Open</span>
                 <span className="hidden sm:inline">Open space</span>
@@ -69,7 +79,7 @@ export default function Navbar({ variant = "landing", onNotify }) {
                 variant="ghost"
                 onClick={handleSignOut}
                 disabled={signingOut}
-                className="h-10 px-3 text-[13px] sm:h-11 sm:px-4 sm:text-sm"
+                className="h-10 px-3 text-[13px] max-sm:px-2 max-sm:text-[12.5px] sm:h-11 sm:px-4 sm:text-sm"
               >
                 {signingOut ? <Spinner className="size-3.5" /> : null}
                 {signingOut ? "Signing out…" : "Sign out"}

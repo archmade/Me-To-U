@@ -7,12 +7,15 @@ import Spinner from "../components/Spinner";
 import { ArrowRight, Lock, Mail, User } from "../components/Icons";
 import { Link, navigate } from "../router";
 import { useAuth } from "../lib/AuthContext";
+import { useCouple } from "../lib/CoupleContext";
 import { supabase } from "../lib/supabase";
 import { authErrorMessage } from "../lib/authErrors";
+import { postAuthDestination } from "../lib/couple";
 import { logError } from "../lib/log";
 import { signInWithUsername } from "../lib/usernameAuth";
 import {
   clearPendingNextPath,
+  isInvitationPath,
   readSignInNextPath,
   withNext,
 } from "../lib/links";
@@ -42,6 +45,11 @@ function readAuthLinkNotice() {
 
 export default function SignInPage({ onNotify }) {
   const { user, loading } = useAuth();
+  const {
+    couple,
+    loading: coupleLoading,
+    error: coupleError,
+  } = useCouple();
   const [nextPath] = useState(() => readSignInNextPath("/onboarding"));
   const [linkNotice] = useState(readAuthLinkNotice);
   const [values, setValues] = useState(EMPTY);
@@ -57,11 +65,28 @@ export default function SignInPage({ onNotify }) {
   const [sendingReset, setSendingReset] = useState(false);
 
   useEffect(() => {
-    if (!loading && user) {
+    if (loading || !user) return;
+
+    // Invitation links must survive sign-in so the person can accept (or see
+    // why they cannot) before any dashboard redirect happens.
+    if (isInvitationPath(nextPath)) {
       clearPendingNextPath();
       navigate(nextPath, { replace: true });
+      return;
     }
-  }, [loading, user, nextPath]);
+
+    // Wait for membership to belong to this user before choosing a landing
+    // route. Redirecting while it loads is what causes sign-in loops.
+    if (coupleLoading) return;
+
+    clearPendingNextPath();
+
+    // On a membership error, let the destination page show its own retry UI
+    // instead of guessing a space state.
+    navigate(coupleError ? nextPath : postAuthDestination(couple), {
+      replace: true,
+    });
+  }, [loading, user, nextPath, couple, coupleLoading, coupleError]);
 
   function handleChange(name) {
     return (event) => {

@@ -97,6 +97,11 @@ export function joinPath(token) {
   return `/join?token=${encodeURIComponent(token)}`;
 }
 
+export function isInvitationPath(path) {
+  if (typeof path !== "string") return false;
+  return path === "/join" || path.startsWith("/join?") || path.startsWith("/join/");
+}
+
 export function inviteUrl(token) {
   if (typeof window === "undefined") return joinPath(token);
   return `${window.location.origin}${joinPath(token)}`;
