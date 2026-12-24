@@ -14,7 +14,9 @@ from (
     ('couple_spaces'),
     ('couple_members'),
     ('couple_invitations'),
-    ('couple_messages')
+    ('couple_messages'),
+    ('couple_message_reactions'),
+    ('couple_message_reads')
 ) as expected(table_name)
 order by expected.table_name;
 
@@ -32,8 +34,15 @@ from (
     ('get_my_couple()'),
     ('is_couple_member(uuid,uuid)'),
     ('is_couple_mate(uuid)'),
+    ('m2u_message_enriched(uuid,uuid)'),
     ('get_couple_messages(uuid,timestamp with time zone,uuid,integer)'),
-    ('send_couple_message(uuid,text,uuid)')
+    ('send_couple_message(uuid,text,uuid,uuid)'),
+    ('edit_couple_message(uuid,text)'),
+    ('delete_couple_message(uuid)'),
+    ('toggle_couple_reaction(uuid,text)'),
+    ('clear_couple_messages(uuid)'),
+    ('mark_couple_messages_delivered(uuid,uuid[])'),
+    ('mark_couple_messages_read(uuid,uuid)')
 ) as expected(signature)
 order by expected.signature;
 
@@ -53,7 +62,7 @@ from pg_class
 where relnamespace = 'public'::regnamespace
   and relname in (
     'profiles', 'couple_spaces', 'couple_members', 'couple_invitations',
-    'couple_messages'
+    'couple_messages', 'couple_message_reactions', 'couple_message_reads'
   )
 order by relname;
 
@@ -67,7 +76,7 @@ from pg_policies
 where schemaname = 'public'
   and tablename in (
     'profiles', 'couple_spaces', 'couple_members', 'couple_invitations',
-    'couple_messages'
+    'couple_messages', 'couple_message_reactions', 'couple_message_reads'
   )
 order by tablename, policyname;
 
@@ -95,25 +104,43 @@ select
   ) as users_without_profiles;
 
 -- 8. Private messaging -----------------------------------------
--- anon_can_select and authenticated_can_insert should be false; only
--- authenticated members may read (through RLS) and send (through the RPC).
+-- anon_can_* should be false; authenticated_can_select should be true
+-- (filtered by RLS); authenticated_can_insert/update/delete should be false
+-- for all three tables (writes go through the security definer RPCs).
 select
-  to_regclass('public.couple_messages') is not null as messages_table,
-  to_regprocedure('public.get_couple_messages(uuid,timestamp with time zone,uuid,integer)') is not null as get_couple_messages,
-  to_regprocedure('public.send_couple_message(uuid,text,uuid)') is not null as send_couple_message,
+  tablename as table_name,
+  relreplident = 'f' as replica_identity_full,
   exists (
     select 1
-    from pg_publication_tables
-    where pubname = 'supabase_realtime'
-      and schemaname = 'public'
-      and tablename = 'couple_messages'
+    from pg_publication_tables pt
+    where pt.pubname = 'supabase_realtime'
+      and pt.schemaname = 'public'
+      and pt.tablename = c.relname
   ) as realtime_enabled,
-  case when to_regclass('public.couple_messages') is null then null
-    else has_table_privilege('anon', 'public.couple_messages', 'select') end as anon_can_select,
-  case when to_regclass('public.couple_messages') is null then null
-    else has_table_privilege('authenticated', 'public.couple_messages', 'select') end as authenticated_can_select,
-  case when to_regclass('public.couple_messages') is null then null
-    else has_table_privilege('anon', 'public.couple_messages', 'insert') end as anon_can_insert,
-  case when to_regclass('public.couple_messages') is null then null
-    else has_table_privilege('authenticated', 'public.couple_messages', 'insert') end as authenticated_can_insert;
+  has_table_privilege('anon', format('public.%I', c.relname), 'select') as anon_can_select,
+  has_table_privilege('authenticated', format('public.%I', c.relname), 'select') as authenticated_can_select,
+  has_table_privilege('anon', format('public.%I', c.relname), 'insert') as anon_can_insert,
+  has_table_privilege('authenticated', format('public.%I', c.relname), 'insert') as authenticated_can_insert,
+  has_table_privilege('authenticated', format('public.%I', c.relname), 'update') as authenticated_can_update,
+  has_table_privilege('authenticated', format('public.%I', c.relname), 'delete') as authenticated_can_delete
+from pg_class c
+join pg_namespace n on n.oid = c.relnamespace
+where n.nspname = 'public'
+  and c.relname in (
+    'couple_messages', 'couple_message_reactions', 'couple_message_reads'
+  )
+order by c.relname;
+
+select
+  to_regprocedure('public.get_couple_messages(uuid,timestamp with time zone,uuid,integer)') is not null as get_couple_messages,
+  to_regprocedure('public.send_couple_message(uuid,text,uuid,uuid)') is not null as send_couple_message,
+  to_regprocedure('public.edit_couple_message(uuid,text)') is not null as edit_couple_message,
+  to_regprocedure('public.delete_couple_message(uuid)') is not null as delete_couple_message,
+  to_regprocedure('public.toggle_couple_reaction(uuid,text)') is not null as toggle_couple_reaction,
+  to_regprocedure('public.clear_couple_messages(uuid)') is not null as clear_couple_messages,
+  to_regprocedure('public.mark_couple_messages_delivered(uuid,uuid[])') is not null as mark_couple_messages_delivered,
+  to_regprocedure('public.mark_couple_messages_read(uuid,uuid)') is not null as mark_couple_messages_read,
+  not has_function_privilege('anon', 'public.m2u_message_enriched(uuid,uuid)', 'execute')
+    and not has_function_privilege('authenticated', 'public.m2u_message_enriched(uuid,uuid)', 'execute')
+    as internal_enricher_locked_down;
 
