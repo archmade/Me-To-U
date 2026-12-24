@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import AuthLoader from "../components/AuthLoader";
 import AuthShell from "../components/AuthShell";
 import Button from "../components/Button";
@@ -79,7 +79,96 @@ export default function MessagesPage() {
     retryMessage,
     loadOlder,
     reload,
+    editMessage,
+    deleteMessage,
+    toggleReaction,
+    clearHistory,
+    ackDelivery,
+    markRead,
   } = useCoupleMessages(couple?.id ?? null);
+
+  const [replyTo, setReplyTo] = useState(null);
+  const [actionError, setActionError] = useState("");
+  const [clearing, setClearing] = useState(false);
+
+  const notifyActionError = useCallback((result, fallback) => {
+    if (result && !result.ok) {
+      setActionError(result.error || fallback);
+    }
+  }, []);
+
+  const handleSend = useCallback(
+    async (body, replyTarget) => {
+      setActionError("");
+      const result = await sendMessage(body, replyTarget);
+      if (result?.ok) setReplyTo(null);
+      notifyActionError(result, "Your message couldn't be sent. Please try again.");
+      return result;
+    },
+    [sendMessage, notifyActionError]
+  );
+
+  const handleReply = useCallback(
+    (message) => {
+      if (
+        !message ||
+        String(message.id).startsWith("pending:") ||
+        message.replyToDeleted
+      ) {
+        return;
+      }
+
+      setActionError("");
+      setReplyTo({
+        id: message.id,
+        body: message.body,
+        senderId: message.senderId,
+        currentUserId: user?.id ?? null,
+      });
+    },
+    [user?.id]
+  );
+
+  const handleEdit = useCallback(
+    async (message, body) => {
+      setActionError("");
+      const result = await editMessage(message.id, body);
+      notifyActionError(result, "That message couldn't be edited. Please try again.");
+      return result;
+    },
+    [editMessage, notifyActionError]
+  );
+
+  const handleDelete = useCallback(
+    async (message) => {
+      setActionError("");
+      const result = await deleteMessage(message.id);
+      if (result?.ok && replyTo?.id === message.id) setReplyTo(null);
+      notifyActionError(result, "That message couldn't be deleted. Please try again.");
+      return result;
+    },
+    [deleteMessage, notifyActionError, replyTo?.id]
+  );
+
+  const handleReact = useCallback(
+    async (message, emoji) => {
+      setActionError("");
+      const result = await toggleReaction(message.id, emoji);
+      notifyActionError(result, "That reaction couldn't be saved. Please try again.");
+      return result;
+    },
+    [toggleReaction, notifyActionError]
+  );
+
+  const handleClear = useCallback(async () => {
+    setActionError("");
+    setClearing(true);
+    const result = await clearHistory();
+    setClearing(false);
+    if (result?.ok) setReplyTo(null);
+    notifyActionError(result, "We couldn't clear your messages. Please try again.");
+    return result;
+  }, [clearHistory, notifyActionError]);
 
   if (loading || coupleLoading || !user) {
     return <AuthLoader label="Opening your messages…" />;
@@ -149,6 +238,9 @@ export default function MessagesPage() {
               partnerName={partnerName}
               partnerUsername={partnerUsername}
               partnerConnected={partnerConnected}
+              onClearHistory={handleClear}
+              canClear={partnerConnected && !messagesLoading && messages.length > 0}
+              clearing={clearing}
             />
 
             {liveInterrupted ? (
@@ -156,6 +248,23 @@ export default function MessagesPage() {
                 <Notice tone="info">
                   Live delivery is reconnecting. Your messages are safe, and
                   anything new will appear when this page refreshes.
+                </Notice>
+              </div>
+            ) : null}
+
+            {actionError ? (
+              <div className="px-4 pt-3 sm:px-6">
+                <Notice tone="error">
+                  <span className="flex items-center gap-3">
+                    <span>{actionError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setActionError("")}
+                      className="shrink-0 text-[11px] font-medium underline decoration-blush-300 underline-offset-2 hover:text-plum-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lilac-400"
+                    >
+                      Dismiss
+                    </button>
+                  </span>
                 </Notice>
               </div>
             ) : null}
@@ -181,11 +290,18 @@ export default function MessagesPage() {
                   loadingOlder={loadingOlder}
                   onLoadOlder={loadOlder}
                   onRetry={retryMessage}
+                  onReply={handleReply}
+                  onEdit={handleEdit}
+                  onDelete={handleDelete}
+                  onReact={handleReact}
+                  onAckDelivery={ackDelivery}
+                  onReadReceipt={markRead}
                   currentUserId={user.id}
                   partner={partner}
                   partnerName={partnerName}
                   partnerUsername={partnerUsername}
                   solo={!partnerConnected}
+                  canAct={partnerConnected}
                 />
 
                 {olderError ? (
@@ -195,7 +311,12 @@ export default function MessagesPage() {
                 ) : null}
 
                 {partnerConnected ? (
-                  <MessageComposer onSend={sendMessage} partnerName={partnerName} />
+                  <MessageComposer
+                    onSend={handleSend}
+                    partnerName={partnerName}
+                    replyTo={replyTo}
+                    onCancelReply={() => setReplyTo(null)}
+                  />
                 ) : (
                   <WaitingPanel spaceName={spaceName} />
                 )}

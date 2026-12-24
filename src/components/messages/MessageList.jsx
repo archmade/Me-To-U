@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, Heart } from "../Icons";
 import Spinner from "../Spinner";
 import MessageBubble from "./MessageBubble";
@@ -68,11 +68,18 @@ export default function MessageList({
   loadingOlder,
   onLoadOlder,
   onRetry,
+  onReply,
+  onEdit,
+  onDelete,
+  onReact,
+  onAckDelivery,
+  onReadReceipt,
   currentUserId,
   partner,
   partnerName,
   partnerUsername,
   solo,
+  canAct = true,
 }) {
   const listRef = useRef(null);
   const atBottomRef = useRef(true);
@@ -80,6 +87,8 @@ export default function MessageList({
   const pendingPrepend = useRef(null);
   const reduceMotion = useRef(false);
   const lastIdRef = useRef(null);
+  const latestMessages = useRef(messages);
+  latestMessages.current = messages;
 
   const [atBottom, setAtBottom] = useState(true);
 
@@ -187,6 +196,64 @@ export default function MessageList({
     onLoadOlder();
   }
 
+  // Acknowledge delivery of the partner's messages once they are rendered.
+  useEffect(() => {
+    if (!onAckDelivery || messages.length === 0) return undefined;
+
+    const ids = messages
+      .filter(
+        (message) =>
+          message.senderId !== currentUserId &&
+          !String(message.id).startsWith("pending:") &&
+          !message.deliveredAt
+      )
+      .map((message) => message.id)
+      .slice(0, 100);
+
+    if (ids.length === 0) return undefined;
+
+    const timer = window.setTimeout(() => onAckDelivery(ids), 250);
+    return () => window.clearTimeout(timer);
+  }, [messages, currentUserId, onAckDelivery]);
+
+  // Advance the partner-visible read cursor only while the thread is on
+  // screen and scrolled to the latest message.
+  const sendReadReceipt = useCallback(() => {
+    if (
+      !onReadReceipt ||
+      !atBottomRef.current ||
+      document.visibilityState !== "visible"
+    ) {
+      return;
+    }
+
+    const lastServer = [...latestMessages.current]
+      .reverse()
+      .find((message) => !String(message.id).startsWith("pending:"));
+
+    if (lastServer) onReadReceipt(lastServer.id);
+  }, [onReadReceipt]);
+
+  useEffect(() => {
+    if (!onReadReceipt || loading || !atBottom || messages.length === 0) {
+      return undefined;
+    }
+
+    const timer = window.setTimeout(sendReadReceipt, 350);
+    return () => window.clearTimeout(timer);
+  }, [messages, loading, atBottom, onReadReceipt, sendReadReceipt]);
+
+  useEffect(() => {
+    if (!onReadReceipt) return undefined;
+
+    window.addEventListener("focus", sendReadReceipt);
+    document.addEventListener("visibilitychange", sendReadReceipt);
+    return () => {
+      window.removeEventListener("focus", sendReadReceipt);
+      document.removeEventListener("visibilitychange", sendReadReceipt);
+    };
+  }, [onReadReceipt, sendReadReceipt]);
+
   const items = buildItems(messages, currentUserId);
   const showInitialLoader = loading && messages.length === 0;
   const showEmpty = !loading && messages.length === 0;
@@ -264,6 +331,13 @@ export default function MessageList({
                   senderAvatar={partner?.avatar_url}
                   showAvatar={item.showAvatar}
                   onRetry={onRetry}
+                  onReply={onReply}
+                  onEdit={onEdit}
+                  onDelete={onDelete}
+                  onReact={onReact}
+                  partnerName={partnerName}
+                  currentUserId={currentUserId}
+                  canAct={canAct}
                 />
               )
             )}

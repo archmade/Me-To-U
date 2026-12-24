@@ -1,9 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
 import Button from "../Button";
-import { Send } from "../Icons";
+import { Close, Reply, Send } from "../Icons";
 import { MESSAGE_MAX_LENGTH, validateMessageBody } from "../../lib/messages";
 
-export default function MessageComposer({ onSend, partnerName }) {
+export default function MessageComposer({
+  onSend,
+  partnerName,
+  replyTo,
+  onCancelReply,
+}) {
   const inputId = useId();
   const textareaRef = useRef(null);
   const [text, setText] = useState("");
@@ -19,14 +24,19 @@ export default function MessageComposer({ onSend, partnerName }) {
     element.style.height = `${Math.min(element.scrollHeight, 132)}px`;
   }, [text]);
 
+  useEffect(() => {
+    if (replyTo) textareaRef.current?.focus();
+  }, [replyTo]);
+
   const trimmed = text.trim();
   const nearLimit = text.length > MESSAGE_MAX_LENGTH - 200;
-  const canSend = !busy && trimmed.length > 0 && text.length <= MESSAGE_MAX_LENGTH;
+  const canSend =
+    !busy && trimmed.length > 0 && trimmed.length <= MESSAGE_MAX_LENGTH;
 
   async function submit() {
     if (!canSend) return;
 
-    const validation = validateMessageBody(text);
+    const validation = validateMessageBody(trimmed);
     if (validation) {
       setError(validation);
       return;
@@ -34,7 +44,7 @@ export default function MessageComposer({ onSend, partnerName }) {
 
     setError("");
     setBusy(true);
-    const result = await onSend(trimmed);
+    const result = await onSend(trimmed, replyTo);
     setBusy(false);
 
     // The optimistic bubble keeps the words if sending fails, so the draft
@@ -65,6 +75,29 @@ export default function MessageComposer({ onSend, partnerName }) {
         <p role="alert" className="mb-2 px-1 text-[11.5px] text-blush-600">
           {error}
         </p>
+      ) : null}
+
+      {replyTo ? (
+        <div className="mb-2 flex items-center gap-2 rounded-2xl border border-blush-200/80 bg-blush-50/80 px-3 py-2">
+          <Reply className="size-3.5 shrink-0 text-blush-500" />
+          <div className="min-w-0 flex-1">
+            <p className="text-[10.5px] font-medium text-blush-600">
+              Replying to {replyTo.senderId === replyTo.currentUserId ? "yourself" : partnerName || "a message"}
+            </p>
+            <p className="truncate text-[11px] text-plum-500">
+              {replyTo.body || "Original message deleted"}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onCancelReply}
+            aria-label="Cancel reply"
+            title="Cancel reply"
+            className="grid size-6 shrink-0 place-items-center rounded-full text-plum-400 transition-colors hover:bg-white hover:text-plum-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lilac-400"
+          >
+            <Close className="size-3.5" />
+          </button>
+        </div>
       ) : null}
 
       <div className="flex items-end gap-2">

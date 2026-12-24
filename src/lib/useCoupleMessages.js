@@ -4,13 +4,23 @@ import { supabase } from "./supabase";
 import { logError } from "./log";
 import {
   MESSAGE_PAGE_SIZE,
+  clearChat as clearChatRequest,
+  deleteMessage as deleteMessageRequest,
+  editMessage as editMessageRequest,
   fetchMessages,
   mapMessageRow as normalizeRow,
+  markDelivered as markDeliveredRequest,
+  markRead as markReadRequest,
   messageErrorMessage,
   newClientId,
   sendMessage as sendMessageRequest,
+  toggleReaction as toggleReactionRequest,
   validateMessageBody,
 } from "./messages";
+
+function isOptimistic(message) {
+  return Boolean(message) && String(message.id).startsWith("pending:");
+}
 
 function compareMessages(a, b) {
   const timeA = Date.parse(a.createdAt);
@@ -25,9 +35,149 @@ function compareMessages(a, b) {
   return a.id < b.id ? -1 : 1;
 }
 
+function applyPartnerReadAt(current, readAt, currentUserId) {
+  if (!readAt) return current;
+  return current.map((message) =>
+    message.senderId === currentUserId
+      ? { ...message, partnerReadAt: readAt }
+      : message
+  );
+}
+
+function changeReaction(list, emoji, userChanged, mine, delta) {
+  const next = [...list];
+  const index = next.findIndex((item) => item.emoji === emoji);
+
+  if (index < 0) {
+    if (delta < 0) return list;
+    next.push({ emoji, count: 1, mine });
+  } else {
+    const count = next[index].count + delta;
+    if (count <= 0) next.splice(index, 1);
+    else {
+      next[index] = {
+        ...next[index],
+        count,
+        mine: userChanged ? mine : next[index].mine,
+      };
+    }
+  }
+
+  return next.sort((a, b) => a.emoji.localeCompare(b.emoji));
+}
+
+// Realtime reaction events are applied as idempotent presence transitions,
+// never as blind +1/-1 deltas. The client that toggled a reaction already
+// updates optimistically and then replaces the row with the authoritative
+// summary returned by toggle_couple_reaction(), so the Realtime echo of that
+// same INSERT/DELETE must be a no-op instead of incrementing the count again.
+// With at most two members per couple, each member's presence for an emoji is
+// derivable from count and mine.
+function applyReactionEvent(current, row, isDelete, currentUserId) {
+  if (!row?.message_id || !row?.emoji || !row?.user_id) return current;
+  const userChanged = row.user_id === currentUserId;
+
+  return current.map((message) => {
+    if (message.id !== row.message_id) return message;
+
+    const list = message.reactions || [];
+    const index = list.findIndex((item) => item.emoji === row.emoji);
+    const existing = index >= 0 ? list[index] : null;
+    const myCount = existing?.mine ? 1 : 0;
+    const partnerCount = (existing?.count || 0) - myCount;
+
+    // Nothing to do if this member's reaction is already in the target state.
+    if (userChanged) {
+      if (Boolean(existing?.mine) === !isDelete) return message;
+    } else if ((partnerCount > 0) === !isDelete) {
+      return message;
+    }
+
+    const nextCount = (existing?.count || 0) + (isDelete ? -1 : 1);
+    const nextMine = userChanged ? !isDelete : Boolean(existing?.mine);
+    const next = [...list];
+
+    if (nextCount <= 0) {
+      if (index >= 0) next.splice(index, 1);
+    } else if (index >= 0) {
+      next[index] = { ...existing, count: nextCount, mine: nextMine };
+    } else {
+      next.push({ emoji: row.emoji, count: nextCount, mine: nextMine });
+    }
+
+    return {
+      ...message,
+      reactions: next.sort((a, b) => a.emoji.localeCompare(b.emoji)),
+    };
+  });
+}
+
+function removeLocal(current, id, markReplyParents = true) {
+  return current
+    .filter((message) => message.id !== id)
+    .map((message) =>
+      markReplyParents && message.replyToId === id
+        ? {
+            ...message,
+            replyToId: null,
+            replyToSenderId: null,
+            replyToBody: null,
+            replyToDeleted: true,
+          }
+        : message
+    );
+}
+
+function mergeOne(existing, incoming) {
+  if (!existing) {
+    return {
+      reactions: [],
+      ...incoming,
+      pendingEdit: false,
+      status: incoming.status || "sent",
+    };
+  }
+
+  const existingEdit = Date.parse(existing.editedAt || "") || 0;
+  const incomingEdit = Date.parse(incoming.editedAt || "") || 0;
+  const staleBody = incomingEdit < existingEdit;
+
+  const merged = {
+    ...existing,
+    ...incoming,
+    body: staleBody ? existing.body : incoming.body,
+    editedAt: staleBody
+      ? existing.editedAt
+      : (incoming.editedAt ?? existing.editedAt ?? null),
+    deliveredAt: incoming.deliveredAt ?? existing.deliveredAt ?? null,
+    partnerReadAt: incoming.partnerReadAt ?? existing.partnerReadAt ?? null,
+    reactions: incoming.reactions ?? existing.reactions ?? [],
+    pendingEdit: false,
+    status: incoming.status || existing.status || "sent",
+  };
+
+  // Realtime rows come from couple_messages directly and do not carry the
+  // joined reply snapshot or aggregated reactions. Keep the snapshot unless
+  // the parent was deleted.
+  if (!("replyToBody" in incoming)) {
+    if (incoming.replyToDeleted || !incoming.replyToId) {
+      merged.replyToSenderId = null;
+      merged.replyToBody = null;
+      merged.replyToDeleted = true;
+    } else {
+      merged.replyToSenderId = existing.replyToSenderId ?? null;
+      merged.replyToBody = existing.replyToBody ?? null;
+      merged.replyToDeleted = Boolean(existing.replyToDeleted);
+    }
+  }
+
+  return merged;
+}
+
 /**
  * Merge server rows (and optimistic ones) without duplicates. A server echo
  * carrying the same clientId replaces the temporary optimistic bubble.
+ * Server edits win over stale echoes based on edited_at.
  */
 export function mergeMessages(current, incoming) {
   const next = new Map();
@@ -46,11 +196,7 @@ export function mergeMessages(current, incoming) {
       }
     }
 
-    next.set(message.id, {
-      ...(next.get(message.id) || {}),
-      ...message,
-      status: message.status || "sent",
-    });
+    next.set(message.id, mergeOne(next.get(message.id), message));
   }
 
   return [...next.values()].sort(compareMessages);
@@ -74,6 +220,8 @@ export function useCoupleMessages(coupleId) {
   // when pages are fetched (never because of a single live or sent message),
   // so a reconnect catch-up always walks back to the last confirmed point.
   const syncedTail = useRef(null);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
 
   const reload = useCallback(() => {
     setReloadKey((value) => value + 1);
@@ -105,6 +253,7 @@ export function useCoupleMessages(coupleId) {
     syncedTail.current = null;
     let initialSettled = false;
     let catchUpAfterInitial = false;
+    let catchUpRunning = false;
 
     async function loadLatest() {
       try {
@@ -134,6 +283,9 @@ export function useCoupleMessages(coupleId) {
     }
 
     async function catchUp() {
+      if (catchUpRunning) return;
+      catchUpRunning = true;
+
       try {
         const collected = [];
         const tailAtStart = syncedTail.current;
@@ -184,10 +336,110 @@ export function useCoupleMessages(coupleId) {
             setError("");
             setLoading(false);
           }
+
+          const readAt = collected.find((row) => row.partnerReadAt)?.partnerReadAt;
+          if (readAt) {
+            setMessages((previous) =>
+              applyPartnerReadAt(previous, readAt, userId)
+            );
+          }
+        }
+
+        // Reconcile the loaded window against server truth so edits,
+        // reactions, deliveries, and deletions missed while offline or during
+        // a Realtime interruption are reflected as well.
+        const loadedServer = messagesRef.current.filter(
+          (message) => !isOptimistic(message)
+        );
+        if (loadedServer.length === 0) return;
+
+        const oldestLoaded = loadedServer[0];
+        const reconciled = [];
+        let beforeCreatedAt2 = null;
+        let beforeId2 = null;
+        let lastPageFull = false;
+
+        for (let page = 0; page < 10; page += 1) {
+          const rows = await fetchMessages(coupleId, {
+            beforeCreatedAt: beforeCreatedAt2,
+            beforeId: beforeId2,
+            limit: MESSAGE_PAGE_SIZE,
+          });
+          if (!active || generation.current !== currentGeneration) return;
+
+          lastPageFull = rows.length === MESSAGE_PAGE_SIZE;
+          reconciled.push(...rows);
+          if (rows.length === 0) break;
+
+          const pageOldest = rows[rows.length - 1];
+          if (compareMessages(pageOldest, oldestLoaded) <= 0) break;
+          if (!lastPageFull) break;
+
+          beforeCreatedAt2 = pageOldest.createdAt;
+          beforeId2 = pageOldest.id;
+        }
+
+        const reachedOldest =
+          reconciled.length > 0 &&
+          compareMessages(reconciled[reconciled.length - 1], oldestLoaded) <= 0;
+
+        if (reachedOldest) {
+          // Removing server rows absent from the reconciled window is safe
+          // only when we walked all the way back to the oldest loaded row.
+          const serverIds = new Set(reconciled.map((row) => row.id));
+          setMessages((previous) =>
+            mergeMessages(
+              previous.filter(
+                (message) => isOptimistic(message) || serverIds.has(message.id)
+              ),
+              reconciled
+            )
+          );
+
+          if (lastPageFull) {
+            // One extra page tells us whether older history really exists,
+            // instead of showing "Load earlier" when the thread ends here.
+            const last = reconciled[reconciled.length - 1];
+            const older = await fetchMessages(coupleId, {
+              beforeCreatedAt: last.createdAt,
+              beforeId: last.id,
+              limit: 1,
+            });
+            if (!active || generation.current !== currentGeneration) return;
+            setHasMore(older.length > 0);
+          } else {
+            setHasMore(false);
+          }
+        } else {
+          // Only the newest window was walked; merge it without pruning older
+          // loaded pages or changing hasMore.
+          setMessages((previous) => mergeMessages(previous, reconciled));
+        }
+
+        const readAt = reconciled.find((row) => row.partnerReadAt)?.partnerReadAt;
+        if (readAt) {
+          setMessages((previous) =>
+            applyPartnerReadAt(previous, readAt, userId)
+          );
+        }
+
+        if (reconciled.length > 0) {
+          const newest = reconciled[0];
+          if (
+            !syncedTail.current ||
+            compareMessages(newest, syncedTail.current) > 0
+          ) {
+            syncedTail.current = newest;
+          }
+        } else {
+          syncedTail.current = null;
+          setHasMore(false);
         }
       } catch {
         // Quiet: the visible history is already loaded; Realtime or the next
         // focus/catch-up will try again.
+      } finally {
+        catchUpRunning = false;
       }
     }
 
@@ -198,24 +450,97 @@ export function useCoupleMessages(coupleId) {
 
     start();
 
+    const filter = `couple_id=eq.${coupleId}`;
+    const changes = {
+      schema: "public",
+      filter,
+    };
+
     const channel = supabase
       .channel(`couple-messages:${coupleId}`)
       .on(
         "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "couple_messages",
-          filter: `couple_id=eq.${coupleId}`,
-        },
+        { ...changes, event: "INSERT", table: "couple_messages" },
         (payload) => {
           if (!active || generation.current !== currentGeneration) return;
-
           const row = payload?.new;
           if (!row?.id || row.couple_id !== coupleId) return;
 
-          const message = normalizeRow(row);
-          setMessages((previous) => mergeMessages(previous, [message]));
+          const normalized = normalizeRow(row);
+          // Realtime INSERTs carry reply_to_id but not the joined quote.
+          // Use the parent from local state when available; otherwise a
+          // catch-up fetches the enriched rows with their quotes intact.
+          if (normalized.replyToId && !normalized.replyToDeleted) {
+            const parent = messagesRef.current.find(
+              (item) => item.id === normalized.replyToId
+            );
+            if (parent) {
+              normalized.replyToSenderId = parent.senderId;
+              normalized.replyToBody = parent.body;
+            } else {
+              catchUp();
+            }
+          }
+
+          setMessages((previous) => mergeMessages(previous, [normalized]));
+        }
+      )
+      .on(
+        "postgres_changes",
+        { ...changes, event: "UPDATE", table: "couple_messages" },
+        (payload) => {
+          if (!active || generation.current !== currentGeneration) return;
+          const row = payload?.new;
+          if (!row?.id || row.couple_id !== coupleId) return;
+
+          setMessages((previous) =>
+            mergeMessages(previous, [normalizeRow(row)])
+          );
+        }
+      )
+      .on(
+        "postgres_changes",
+        { ...changes, event: "DELETE", table: "couple_messages" },
+        (payload) => {
+          if (!active || generation.current !== currentGeneration) return;
+          const id = payload?.old?.id;
+          if (!id) return;
+
+          setMessages((previous) => removeLocal(previous, id));
+        }
+      )
+      .on(
+        "postgres_changes",
+        { ...changes, event: "*", table: "couple_message_reactions" },
+        (payload) => {
+          if (!active || generation.current !== currentGeneration) return;
+          const isDelete = payload.eventType === "DELETE";
+          const row = isDelete ? payload?.old : payload?.new;
+          if (!row || row.couple_id !== coupleId) return;
+
+          setMessages((previous) =>
+            applyReactionEvent(previous, row, isDelete, userId)
+          );
+        }
+      )
+      .on(
+        "postgres_changes",
+        { ...changes, event: "*", table: "couple_message_reads" },
+        (payload) => {
+          if (!active || generation.current !== currentGeneration) return;
+          const row = payload?.new || payload?.old;
+          if (
+            !row ||
+            row.couple_id !== coupleId ||
+            row.user_id === userId ||
+            !row.last_read_at
+          ) {
+            return;
+          }
+
+          setMessages((previous) =>
+            applyPartnerReadAt(previous, row.last_read_at, userId)
+          );
         }
       )
       .subscribe((status) => {
@@ -255,7 +580,7 @@ export function useCoupleMessages(coupleId) {
   }, [coupleId, userId, reloadKey]);
 
   const send = useCallback(
-    async (rawBody) => {
+    async (rawBody, replyTo = null) => {
       if (!coupleId || !userId) {
         return {
           ok: false,
@@ -270,6 +595,8 @@ export function useCoupleMessages(coupleId) {
 
       const clientId = newClientId();
       const optimisticId = `pending:${clientId}`;
+      const replyToId =
+        replyTo?.id && !isOptimistic({ id: replyTo.id }) ? replyTo.id : null;
 
       setMessages((previous) =>
         mergeMessages(previous, [
@@ -281,12 +608,25 @@ export function useCoupleMessages(coupleId) {
             clientId,
             createdAt: new Date().toISOString(),
             status: "sending",
+            editedAt: null,
+            deliveredAt: null,
+            replyToId,
+            replyToSenderId: replyToId ? (replyTo.senderId ?? null) : null,
+            replyToBody: replyToId ? (replyTo.body ?? null) : null,
+            replyToDeleted: false,
+            reactions: [],
+            partnerReadAt: null,
           },
         ])
       );
 
       try {
-        const row = await sendMessageRequest(coupleId, body, clientId);
+        const row = await sendMessageRequest(
+          coupleId,
+          body,
+          clientId,
+          replyToId
+        );
         setMessages((previous) => mergeMessages(previous, [row]));
         return { ok: true };
       } catch (nextError) {
@@ -325,7 +665,8 @@ export function useCoupleMessages(coupleId) {
         const row = await sendMessageRequest(
           coupleId,
           failed.body,
-          failed.clientId
+          failed.clientId,
+          failed.replyToId ?? null
         );
         setMessages((previous) => mergeMessages(previous, [row]));
       } catch (nextError) {
@@ -344,11 +685,218 @@ export function useCoupleMessages(coupleId) {
     [coupleId]
   );
 
+  const edit = useCallback(
+    async (messageId, rawBody) => {
+      if (!coupleId || !userId) {
+        return { ok: false, error: "Please sign in again to keep messaging." };
+      }
+
+      const body = (rawBody ?? "").trim();
+      const validation = validateMessageBody(body);
+      if (validation) return { ok: false, error: validation };
+
+      const previous = messagesRef.current.find(
+        (item) => item.id === messageId && !isOptimistic(item)
+      );
+      if (!previous || previous.senderId !== userId) {
+        return { ok: false, error: "You can only edit your own messages." };
+      }
+
+      // Keep the server timestamp untouched while the edit is in flight so a
+      // skewed client clock cannot make a future server edit look stale.
+      setMessages((current) =>
+        current.map((item) =>
+          item.id === messageId
+            ? { ...item, body, pendingEdit: true }
+            : item
+        )
+      );
+
+      try {
+        const row = await editMessageRequest(messageId, body);
+        setMessages((current) => mergeMessages(current, [row]));
+        return { ok: true };
+      } catch (nextError) {
+        logError("messages:edit", nextError);
+        const message = messageErrorMessage(
+          nextError,
+          "That message couldn't be edited. Please try again."
+        );
+
+        setMessages((current) =>
+          current.map((item) =>
+            item.id === messageId
+              ? {
+                  ...item,
+                  body: previous.body,
+                  editedAt: previous.editedAt,
+                  pendingEdit: false,
+                }
+              : item
+          )
+        );
+
+        return { ok: false, error: message };
+      }
+    },
+    [coupleId, userId]
+  );
+
+  const remove = useCallback(
+    async (messageId) => {
+      if (!coupleId || !userId) {
+        return { ok: false, error: "Please sign in again to keep messaging." };
+      }
+
+      const previous = messagesRef.current.find(
+        (item) => item.id === messageId && item.senderId === userId
+      );
+      if (!previous) {
+        return { ok: false, error: "You can only delete your own messages." };
+      }
+
+      if (isOptimistic(previous)) {
+        setMessages((current) => removeLocal(current, messageId, false));
+        return { ok: true };
+      }
+
+      setMessages((current) => removeLocal(current, messageId));
+
+      try {
+        await deleteMessageRequest(messageId);
+        return { ok: true };
+      } catch (nextError) {
+        logError("messages:delete", nextError);
+        const message = messageErrorMessage(
+          nextError,
+          "That message couldn't be deleted. Please try again."
+        );
+        setMessages((current) => mergeMessages(current, [previous]));
+        return { ok: false, error: message };
+      }
+    },
+    [coupleId, userId]
+  );
+
+  const react = useCallback(
+    async (messageId, emoji) => {
+      if (!coupleId || !userId) {
+        return { ok: false, error: "Please sign in again to keep messaging." };
+      }
+
+      const previous = messagesRef.current.find((item) => item.id === messageId);
+      if (!previous || isOptimistic(previous)) {
+        return { ok: false, error: "That message isn't ready yet." };
+      }
+
+      const previousReactions = previous.reactions || [];
+      const alreadyMine = previousReactions.some(
+        (item) => item.emoji === emoji && item.mine
+      );
+      const optimistic = changeReaction(
+        previousReactions,
+        emoji,
+        true,
+        !alreadyMine,
+        alreadyMine ? -1 : 1
+      );
+
+      setMessages((current) =>
+        current.map((item) =>
+          item.id === messageId ? { ...item, reactions: optimistic } : item
+        )
+      );
+
+      try {
+        const summary = await toggleReactionRequest(messageId, emoji);
+        setMessages((current) =>
+          current.map((item) =>
+            item.id === messageId ? { ...item, reactions: summary } : item
+          )
+        );
+        return { ok: true };
+      } catch (nextError) {
+        logError("messages:react", nextError);
+        const message = messageErrorMessage(
+          nextError,
+          "That reaction couldn't be saved. Please try again."
+        );
+        setMessages((current) =>
+          current.map((item) =>
+            item.id === messageId
+              ? { ...item, reactions: previousReactions }
+              : item
+          )
+        );
+        return { ok: false, error: message };
+      }
+    },
+    [coupleId, userId]
+  );
+
+  const clear = useCallback(async () => {
+    if (!coupleId || !userId) {
+      return { ok: false, error: "Please sign in again to keep messaging." };
+    }
+
+    try {
+      await clearChatRequest(coupleId);
+      setMessages((current) => current.filter(isOptimistic));
+      setHasMore(false);
+      syncedTail.current = null;
+      return { ok: true };
+    } catch (nextError) {
+      logError("messages:clear", nextError);
+      return {
+        ok: false,
+        error: messageErrorMessage(
+          nextError,
+          "We couldn't clear your messages. Please try again."
+        ),
+      };
+    }
+  }, [coupleId, userId]);
+
+  const ackDelivery = useCallback(
+    async (messageIds) => {
+      if (
+        !coupleId ||
+        !userId ||
+        !Array.isArray(messageIds) ||
+        messageIds.length === 0
+      ) {
+        return;
+      }
+
+      try {
+        await markDeliveredRequest(coupleId, messageIds.slice(0, 100));
+      } catch (nextError) {
+        logError("messages:delivered", nextError);
+      }
+    },
+    [coupleId, userId]
+  );
+
+  const markReadUpTo = useCallback(
+    async (upToMessageId) => {
+      if (!coupleId || !userId || !upToMessageId || isOptimistic({ id: upToMessageId })) {
+        return;
+      }
+
+      try {
+        await markReadRequest(coupleId, upToMessageId);
+      } catch (nextError) {
+        logError("messages:read", nextError);
+      }
+    },
+    [coupleId, userId]
+  );
+
   const loadOlder = useCallback(async () => {
     if (!coupleId || loadingOlder || !hasMore) return;
 
     // The list is ascending, so the oldest server-backed message is first.
-    const oldest = messages.find((item) => !String(item.id).startsWith("pending:"));
+    const oldest = messages.find((item) => !isOptimistic(item));
     if (!oldest) {
       setHasMore(false);
       return;
@@ -386,5 +934,11 @@ export function useCoupleMessages(coupleId) {
     retryMessage: retry,
     loadOlder,
     reload,
+    editMessage: edit,
+    deleteMessage: remove,
+    toggleReaction: react,
+    clearHistory: clear,
+    ackDelivery,
+    markRead: markReadUpTo,
   };
 }

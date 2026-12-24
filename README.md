@@ -51,14 +51,27 @@ dashboard and the navigation bar. Messages are text only, up to 2,000
 characters, and are readable and sendable only by the current members of that
 space:
 
-- `couple_messages` has Row Level Security enabled; the only policy allows
-  `SELECT` for authenticated members of the message's `couple_id`.
-- There are no direct `INSERT`, `UPDATE`, or `DELETE` grants on the table.
-  Sending goes through the `send_couple_message()` RPC, which re-checks
-  membership, forces the sender to `auth.uid()`, and trims/validates the body.
-- `get_couple_messages()` returns newest-first pages for members only.
-- New messages are delivered live over Supabase Realtime (Postgres Changes on
-  `couple_messages`); Realtime applies the same RLS policy per subscriber.
+- `couple_messages`, `couple_message_reactions`, and `couple_message_reads`
+  have Row Level Security enabled; the only policies allow `SELECT` for
+  authenticated members of the row's `couple_id`.
+- There are no direct `INSERT`, `UPDATE`, or `DELETE` grants on any messaging
+  table. All writes go through `SECURITY DEFINER` RPCs that re-check
+  membership, derive ownership from `auth.uid()`, and validate input:
+  `send_couple_message()`, `edit_couple_message()`, `delete_couple_message()`,
+  `toggle_couple_reaction()`, `clear_couple_messages()`,
+  `mark_couple_messages_delivered()`, and `mark_couple_messages_read()`.
+- `get_couple_messages()` returns newest-first pages with reply quotes,
+  aggregated reactions, edit/delivery timestamps, and the partner's read
+  cursor for members only.
+- Members can delete their own messages (for both people), edit their own
+  messages anytime, reply to messages, react with a small curated set of
+  emojis, and clear the whole history for both people.
+- Delivery (`Sent` / `Delivered` / `Read`) is tracked by the partner's
+  acknowledgement and a monotonic read cursor per member, so receipts update
+  live without writing a status to every row.
+- Changes are delivered live over Supabase Realtime (Postgres Changes on all
+  three tables). `REPLICA IDENTITY FULL` ensures UPDATE and DELETE events
+  carry `couple_id` so Realtime can apply the same RLS policy per subscriber.
 - A solo owner can open `/messages`, but the composer stays locked until their
   partner joins the space.
 
@@ -85,9 +98,11 @@ space:
    The onboarding SQL creates the couple and invitation tables, RPCs,
    Row Level Security policies, the two-member maximum trigger, and the private
    `avatars` storage bucket. The messaging SQL creates `couple_messages`,
-   its policies and RPCs, and adds the table to the `supabase_realtime`
-   publication. All three files are idempotent; if you already ran an earlier
-   version, run them again to pick up the latest policies.
+   `couple_message_reactions`, and `couple_message_reads`, their policies and
+   RPCs, and adds all three tables to the `supabase_realtime` publication.
+   All three files are idempotent; if you already ran an earlier version, run
+   `supabase/messaging.sql` again before using reply, edit, delete, reactions,
+   clear chat, or delivery/read receipts.
 
    To confirm everything applied, open `supabase/verify.sql`, paste it into a
    new SQL Editor query, and run it. Every table and function should show
