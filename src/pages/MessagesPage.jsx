@@ -98,9 +98,9 @@ export default function MessagesPage() {
   }, []);
 
   const handleSend = useCallback(
-    async (body, replyTarget) => {
+    async (body, replyTarget, options) => {
       setActionError("");
-      const result = await sendMessage(body, replyTarget);
+      const result = await sendMessage(body, replyTarget, options);
       if (result?.ok) setReplyTo(null);
       notifyActionError(result, "Your message couldn't be sent. Please try again.");
       return result;
@@ -124,6 +124,9 @@ export default function MessagesPage() {
         body: message.body,
         senderId: message.senderId,
         currentUserId: user?.id ?? null,
+        hasPhoto: Boolean(
+          message.photoPath || message.photoUrl || message.localPhotoUrl
+        ),
       });
     },
     [user?.id]

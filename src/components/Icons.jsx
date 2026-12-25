@@ -415,3 +415,94 @@ export function Close({ className = "" }) {
     </svg>
   );
 }
+
+export function Gift({ className = "" }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <rect x="3.5" y="9" width="17" height="4" rx="1.2" />
+      <path d="M5 13v6.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V13" />
+      <path d="M12 9v12" />
+      <path d="M12 9H8.6a2.4 2.4 0 1 1 0-4.8C10.8 4.2 12 9 12 9Z" />
+      <path d="M12 9h3.4a2.4 2.4 0 1 0 0-4.8C13.2 4.2 12 9 12 9Z" />
+    </svg>
+  );
+}
+
+export function Bell({ className = "" }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M18 9a6 6 0 0 0-12 0c0 6.5-2.4 7.2-2.4 8.7h16.8C20.4 16.2 18 15.5 18 9Z" />
+      <path d="M9.7 20a2.5 2.5 0 0 0 4.6 0" />
+    </svg>
+  );
+}
+
+export function Download({ className = "" }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M12 3.5v11" />
+      <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
+      <path d="M4.5 20h15" />
+    </svg>
+  );
+}
+
+export function Star({ className = "" }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3Z" />
+    </svg>
+  );
+}
+
+export function Feather({ className = "" }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M20.5 3.5c-6.5 0-12.5 3.5-14 10.5-.4 1.9-.4 3.6-.3 5.2l-2.7 1.3" />
+      <path d="M20.5 3.5c0 6.5-3.5 12.5-10.5 14" />
+      <path d="M6 19.5c2.5-3.5 6.5-7 11.5-9.5" />
+      <path d="M11 14.5 7 11" />
+    </svg>
+  );
+}

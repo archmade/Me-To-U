@@ -8,18 +8,34 @@ import {
   deleteMessage as deleteMessageRequest,
   editMessage as editMessageRequest,
   fetchMessages,
+  listCouplePhotoPaths,
   mapMessageRow as normalizeRow,
   markDelivered as markDeliveredRequest,
   markRead as markReadRequest,
   messageErrorMessage,
+  messagePhotoPath,
   newClientId,
+  removeMessagePhotos,
   sendMessage as sendMessageRequest,
   toggleReaction as toggleReactionRequest,
+  uploadMessagePhoto,
   validateMessageBody,
+  validateMessagePhoto,
 } from "./messages";
 
 function isOptimistic(message) {
   return Boolean(message) && String(message.id).startsWith("pending:");
+}
+
+function revokeLocalPreview(message) {
+  const url = message?.localPhotoUrl;
+  if (typeof url === "string" && url.startsWith("blob:") && typeof URL !== "undefined") {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore preview cleanup failures; the blob is released with the page.
+    }
+  }
 }
 
 function compareMessages(a, b) {
@@ -123,6 +139,7 @@ function removeLocal(current, id, markReplyParents = true) {
             replyToSenderId: null,
             replyToBody: null,
             replyToDeleted: true,
+            replyToHasPhoto: false,
           }
         : message
     );
@@ -164,10 +181,12 @@ function mergeOne(existing, incoming) {
       merged.replyToSenderId = null;
       merged.replyToBody = null;
       merged.replyToDeleted = true;
+      merged.replyToHasPhoto = false;
     } else {
       merged.replyToSenderId = existing.replyToSenderId ?? null;
       merged.replyToBody = existing.replyToBody ?? null;
       merged.replyToDeleted = Boolean(existing.replyToDeleted);
+      merged.replyToHasPhoto = Boolean(existing.replyToHasPhoto);
     }
   }
 
@@ -191,6 +210,7 @@ export function mergeMessages(current, incoming) {
           existing.clientId &&
           existing.clientId === message.clientId
         ) {
+          revokeLocalPreview(existing);
           next.delete(key);
         }
       }
@@ -477,6 +497,7 @@ export function useCoupleMessages(coupleId) {
             if (parent) {
               normalized.replyToSenderId = parent.senderId;
               normalized.replyToBody = parent.body;
+              normalized.replyToHasPhoto = Boolean(parent.photoPath);
             } else {
               catchUp();
             }
@@ -580,7 +601,7 @@ export function useCoupleMessages(coupleId) {
   }, [coupleId, userId, reloadKey]);
 
   const send = useCallback(
-    async (rawBody, replyTo = null) => {
+    async (rawBody, replyTo = null, options = {}) => {
       if (!coupleId || !userId) {
         return {
           ok: false,
@@ -589,14 +610,43 @@ export function useCoupleMessages(coupleId) {
         };
       }
 
+      const photoFile = options?.photoFile || null;
+      const onUploadProgress =
+        typeof options?.onUploadProgress === "function"
+          ? options.onUploadProgress
+          : null;
       const body = (rawBody ?? "").trim();
-      const validation = validateMessageBody(body);
+
+      let photo = null;
+      if (photoFile) {
+        const photoValidation = validateMessagePhoto(photoFile);
+        if (photoValidation) {
+          return { ok: false, keepDraft: true, error: photoValidation };
+        }
+        photo = {
+          file: photoFile,
+          mime: photoFile.type,
+          size: photoFile.size,
+        };
+      }
+
+      const validation = validateMessageBody(body, {
+        allowEmpty: Boolean(photo),
+      });
       if (validation) return { ok: false, keepDraft: true, error: validation };
 
       const clientId = newClientId();
       const optimisticId = `pending:${clientId}`;
       const replyToId =
         replyTo?.id && !isOptimistic({ id: replyTo.id }) ? replyTo.id : null;
+      const photoMeta = photo
+        ? {
+            path: messagePhotoPath(coupleId, clientId, photo.mime),
+            mime: photo.mime,
+            size: photo.size,
+          }
+        : null;
+      const localPhotoUrl = photo ? URL.createObjectURL(photo.file) : null;
 
       setMessages((previous) =>
         mergeMessages(previous, [
@@ -605,6 +655,13 @@ export function useCoupleMessages(coupleId) {
             coupleId,
             senderId: userId,
             body,
+            photoPath: photoMeta?.path ?? null,
+            photoMime: photoMeta?.mime ?? null,
+            photoSize: photoMeta?.size ?? null,
+            localPhotoUrl,
+            photoFile: photo?.file ?? null,
+            photoUploaded: false,
+            uploadProgress: 0,
             clientId,
             createdAt: new Date().toISOString(),
             status: "sending",
@@ -614,21 +671,54 @@ export function useCoupleMessages(coupleId) {
             replyToSenderId: replyToId ? (replyTo.senderId ?? null) : null,
             replyToBody: replyToId ? (replyTo.body ?? null) : null,
             replyToDeleted: false,
+            replyToHasPhoto: replyToId
+              ? Boolean(replyTo.hasPhoto || replyTo.photoPath)
+              : false,
             reactions: [],
             partnerReadAt: null,
           },
         ])
       );
 
+      let uploaded = false;
       try {
+        if (photoMeta) {
+          await uploadMessagePhoto(
+            coupleId,
+            clientId,
+            photo.file,
+            photo.mime,
+            (progress) => {
+              setMessages((previous) =>
+                previous.map((item) =>
+                  item.id === optimisticId
+                    ? { ...item, uploadProgress: progress }
+                    : item
+                )
+              );
+              onUploadProgress?.(progress);
+            }
+          );
+          uploaded = true;
+          onUploadProgress?.(1);
+          setMessages((previous) =>
+            previous.map((item) =>
+              item.id === optimisticId
+                ? { ...item, photoUploaded: true, uploadProgress: 1 }
+                : item
+            )
+          );
+        }
+
         const row = await sendMessageRequest(
           coupleId,
           body,
           clientId,
-          replyToId
+          replyToId,
+          photoMeta
         );
         setMessages((previous) => mergeMessages(previous, [row]));
-        return { ok: true };
+        return { ok: true, message: row };
       } catch (nextError) {
         logError("messages:send", nextError);
         const message = messageErrorMessage(nextError);
@@ -636,7 +726,12 @@ export function useCoupleMessages(coupleId) {
         setMessages((previous) =>
           previous.map((item) =>
             item.id === optimisticId
-              ? { ...item, status: "failed", error: message }
+              ? {
+                  ...item,
+                  status: "failed",
+                  error: message,
+                  photoUploaded: uploaded,
+                }
               : item
           )
         );
@@ -653,20 +748,63 @@ export function useCoupleMessages(coupleId) {
         return;
       }
 
+      const resumeUpload = Boolean(
+        failed.photoFile && failed.photoPath && !failed.photoUploaded
+      );
+
       setMessages((previous) =>
         previous.map((item) =>
           item.id === failed.id
-            ? { ...item, status: "sending", error: "" }
+            ? {
+                ...item,
+                status: "sending",
+                error: "",
+                uploadProgress: resumeUpload ? 0 : item.uploadProgress,
+              }
             : item
         )
       );
 
+      let uploaded = Boolean(failed.photoUploaded);
       try {
+        if (resumeUpload) {
+          await uploadMessagePhoto(
+            coupleId,
+            failed.clientId,
+            failed.photoFile,
+            failed.photoMime,
+            (progress) => {
+              setMessages((previous) =>
+                previous.map((item) =>
+                  item.id === failed.id
+                    ? { ...item, uploadProgress: progress }
+                    : item
+                )
+              );
+            }
+          );
+          uploaded = true;
+          setMessages((previous) =>
+            previous.map((item) =>
+              item.id === failed.id
+                ? { ...item, photoUploaded: true, uploadProgress: 1 }
+                : item
+            )
+          );
+        }
+
         const row = await sendMessageRequest(
           coupleId,
           failed.body,
           failed.clientId,
-          failed.replyToId ?? null
+          failed.replyToId ?? null,
+          failed.photoPath
+            ? {
+                path: failed.photoPath,
+                mime: failed.photoMime,
+                size: failed.photoSize,
+              }
+            : null
         );
         setMessages((previous) => mergeMessages(previous, [row]));
       } catch (nextError) {
@@ -676,7 +814,12 @@ export function useCoupleMessages(coupleId) {
         setMessages((previous) =>
           previous.map((item) =>
             item.id === failed.id
-              ? { ...item, status: "failed", error: message }
+              ? {
+                  ...item,
+                  status: "failed",
+                  error: message,
+                  photoUploaded: uploaded,
+                }
               : item
           )
         );
@@ -691,16 +834,18 @@ export function useCoupleMessages(coupleId) {
         return { ok: false, error: "Please sign in again to keep messaging." };
       }
 
-      const body = (rawBody ?? "").trim();
-      const validation = validateMessageBody(body);
-      if (validation) return { ok: false, error: validation };
-
       const previous = messagesRef.current.find(
         (item) => item.id === messageId && !isOptimistic(item)
       );
       if (!previous || previous.senderId !== userId) {
         return { ok: false, error: "You can only edit your own messages." };
       }
+
+      const body = (rawBody ?? "").trim();
+      const validation = validateMessageBody(body, {
+        allowEmpty: Boolean(previous.photoPath),
+      });
+      if (validation) return { ok: false, error: validation };
 
       // Keep the server timestamp untouched while the edit is in flight so a
       // skewed client clock cannot make a future server edit look stale.
@@ -757,6 +902,12 @@ export function useCoupleMessages(coupleId) {
 
       if (isOptimistic(previous)) {
         setMessages((current) => removeLocal(current, messageId, false));
+        revokeLocalPreview(previous);
+        if (previous.photoUploaded && previous.photoPath) {
+          removeMessagePhotos([previous.photoPath]).catch((cleanupError) => {
+            logError("messages:delete-photo", cleanupError);
+          });
+        }
         return { ok: true };
       }
 
@@ -764,6 +915,14 @@ export function useCoupleMessages(coupleId) {
 
       try {
         await deleteMessageRequest(messageId);
+        if (previous.photoPath) {
+          try {
+            await removeMessagePhotos([previous.photoPath]);
+          } catch (cleanupError) {
+            logError("messages:delete-photo", cleanupError);
+          }
+        }
+        revokeLocalPreview(previous);
         return { ok: true };
       } catch (nextError) {
         logError("messages:delete", nextError);
@@ -839,11 +998,32 @@ export function useCoupleMessages(coupleId) {
       return { ok: false, error: "Please sign in again to keep messaging." };
     }
 
+    let photoPaths = [];
+    try {
+      photoPaths = await listCouplePhotoPaths(coupleId);
+    } catch (listError) {
+      // History can still be cleared even if photo cleanup cannot be listed.
+      logError("messages:clear-photo-list", listError);
+    }
+    // Only server-backed rows are being cleared. Pending optimistic rows stay
+    // in the list and keep their local previews so an in-flight send can finish.
+    const localPreviews = messagesRef.current.filter(
+      (item) => item.localPhotoUrl && !isOptimistic(item)
+    );
+
     try {
       await clearChatRequest(coupleId);
       setMessages((current) => current.filter(isOptimistic));
       setHasMore(false);
       syncedTail.current = null;
+      localPreviews.forEach(revokeLocalPreview);
+      if (photoPaths.length > 0) {
+        try {
+          await removeMessagePhotos(photoPaths);
+        } catch (cleanupError) {
+          logError("messages:clear-photos", cleanupError);
+        }
+      }
       return { ok: true };
     } catch (nextError) {
       logError("messages:clear", nextError);

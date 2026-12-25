@@ -129,7 +129,11 @@ create policy "Message read cursors are readable by the space members"
 -- client; only callable from other security definer functions owned by the
 -- migration role.
 
-create or replace function public.m2u_message_enriched(
+-- Drop first so re-applying this file also works after
+-- supabase/photos_pwa_push.sql has extended the returned row with photo fields.
+drop function if exists public.m2u_message_enriched(uuid, uuid);
+
+create function public.m2u_message_enriched(
   p_message_id uuid,
   p_viewer_id uuid
 )
@@ -460,7 +464,11 @@ grant execute on function public.send_couple_message(uuid, text, uuid, uuid)
 -- Ownership is derived from the row and checked against auth.uid().
 -- created_at is never changed, so ordering and pagination stay stable.
 
-create or replace function public.edit_couple_message(
+-- Drop first so re-applying this file also works after
+-- supabase/photos_pwa_push.sql has extended the returned row with photo fields.
+drop function if exists public.edit_couple_message(uuid, text);
+
+create function public.edit_couple_message(
   p_message_id uuid,
   p_body text
 )
