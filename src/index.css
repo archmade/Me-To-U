@@ -139,9 +139,99 @@
   }
 }
 
+/* ---------- Gifts and love letters ---------- */
+
+@keyframes gift-bob {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-7px) rotate(2deg);
+  }
+}
+
+@keyframes gift-arrive {
+  0% {
+    opacity: 0;
+    transform: translateY(24px) scale(0.72) rotate(-10deg);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1.08) rotate(4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes sparkle-twinkle {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.75) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15) rotate(22deg);
+  }
+}
+
+@keyframes envelope-flap {
+  0% {
+    transform: rotateX(0deg);
+  }
+  100% {
+    transform: rotateX(180deg);
+  }
+}
+
+@keyframes letter-unfold {
+  0% {
+    opacity: 0;
+    transform: translateY(26px) scale(0.96);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@layer components {
+  .gift-bob {
+    animation: gift-bob 3.4s ease-in-out infinite;
+  }
+
+  .gift-arrive {
+    animation: gift-arrive 0.75s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .sparkle-twinkle {
+    animation: sparkle-twinkle 2.4s ease-in-out infinite;
+  }
+
+  .envelope-flap {
+    transform-origin: top center;
+    transform-style: preserve-3d;
+    animation: envelope-flap 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  .letter-unfold {
+    animation: letter-unfold 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .reveal,
-  .toast-in {
+  .toast-in,
+  .gift-bob,
+  .gift-arrive,
+  .sparkle-twinkle,
+  .envelope-flap,
+  .letter-unfold {
     animation: none;
   }
 

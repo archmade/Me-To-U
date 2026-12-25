@@ -1,6 +1,7 @@
 import { useState } from "react";
 import Avatar from "../Avatar";
-import { Close, Pencil, Refresh, Reply, Smile, Trash } from "../Icons";
+import { Camera, Close, Pencil, Refresh, Reply, Smile, Trash } from "../Icons";
+import MessagePhoto from "./MessagePhoto";
 import {
   MESSAGE_MAX_LENGTH,
   MESSAGE_REACTIONS,
@@ -69,7 +70,9 @@ export default function MessageBubble({
         : "A message";
 
   async function saveEdit() {
-    const validation = validateMessageBody(draft);
+    const validation = validateMessageBody(draft, {
+      allowEmpty: Boolean(message.photoPath),
+    });
     if (validation) {
       setEditError(validation);
       return;
@@ -128,7 +131,8 @@ export default function MessageBubble({
               rows={1}
               maxLength={MESSAGE_MAX_LENGTH}
               autoFocus
-              aria-label="Edit your message"
+              aria-label={message.photoPath ? "Edit photo caption" : "Edit your message"}
+              placeholder={message.photoPath ? "Add a caption (optional)…" : undefined}
               onChange={(event) => {
                 setDraft(event.target.value);
                 if (editError) setEditError("");
@@ -164,7 +168,9 @@ export default function MessageBubble({
               <button
                 type="button"
                 onClick={saveEdit}
-                disabled={editBusy || !draft.trim()}
+                disabled={
+                  editBusy || (!message.photoPath && !draft.trim())
+                }
                 className="rounded-full bg-[linear-gradient(115deg,#c14e7d_0%,#a25ba8_55%,#7d63cf_100%)] px-3 py-1 text-[11px] font-medium text-white shadow-sm transition hover:brightness-105 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lilac-400"
               >
                 Save
@@ -192,17 +198,37 @@ export default function MessageBubble({
                 }`}
               >
                 <p className="font-medium">{replyAuthor}</p>
-                <p className="truncate [overflow-wrap:anywhere]">
-                  {message.replyToDeleted
-                    ? "Original message deleted"
-                    : message.replyToBody || "Quoted message"}
+                <p className="flex items-center gap-1 truncate [overflow-wrap:anywhere]">
+                  {message.replyToDeleted ? (
+                    "Original message deleted"
+                  ) : (
+                    <>
+                      {message.replyToHasPhoto ? (
+                        <Camera className="size-3 shrink-0 opacity-80" />
+                      ) : null}
+                      <span className="truncate">
+                        {message.replyToBody ||
+                          (message.replyToHasPhoto ? "Photo" : "Quoted message")}
+                      </span>
+                    </>
+                  )}
                 </p>
               </div>
             ) : null}
 
-            <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed [overflow-wrap:anywhere]">
-              {message.body}
-            </p>
+            {message.photoPath ? (
+              <MessagePhoto message={message} isOwn={isOwn} />
+            ) : null}
+
+            {message.body ? (
+              <p
+                className={`whitespace-pre-wrap break-words text-[13px] leading-relaxed [overflow-wrap:anywhere] ${
+                  message.photoPath ? "mt-2" : ""
+                }`}
+              >
+                {message.body}
+              </p>
+            ) : null}
           </div>
         )}
 

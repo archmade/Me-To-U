@@ -2,6 +2,15 @@ import { supabase } from "./supabase";
 
 export const MESSAGE_MAX_LENGTH = 2000;
 export const MESSAGE_PAGE_SIZE = 30;
+export const MESSAGE_PHOTO_BUCKET = "message-photos";
+export const MESSAGE_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
+export const MESSAGE_PHOTO_TYPES = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+export const MESSAGE_PHOTO_ACCEPT = Object.keys(MESSAGE_PHOTO_TYPES).join(",");
 export const MESSAGE_REACTIONS = [
   "❤️",
   "😍",
@@ -43,6 +52,12 @@ export function mapMessageRow(row) {
     coupleId: row.couple_id ?? row.coupleId,
     senderId: row.sender_id ?? row.senderId,
     body: row.body ?? "",
+    photoPath: row.photo_path ?? row.photoPath ?? null,
+    photoMime: row.photo_mime ?? row.photoMime ?? null,
+    photoSize:
+      row.photo_size === null || row.photo_size === undefined
+        ? (row.photoSize ?? null)
+        : Number(row.photo_size ?? row.photoSize),
     clientId: row.client_id ?? row.clientId ?? null,
     createdAt: row.created_at ?? row.createdAt,
     status: "sent",
@@ -65,6 +80,11 @@ export function mapMessageRow(row) {
   if ("reply_to_deleted" in row || "replyToDeleted" in row) {
     mapped.replyToDeleted = Boolean(row.reply_to_deleted ?? row.replyToDeleted);
   }
+  if ("reply_to_has_photo" in row || "replyToHasPhoto" in row) {
+    mapped.replyToHasPhoto = Boolean(
+      row.reply_to_has_photo ?? row.replyToHasPhoto
+    );
+  }
   if ("reactions" in row) {
     mapped.reactions = normalizeReactions(row.reactions);
   }
@@ -75,15 +95,43 @@ export function mapMessageRow(row) {
   return mapped;
 }
 
-export function validateMessageBody(value) {
+export function validateMessageBody(value, { allowEmpty = false } = {}) {
   const body = (value ?? "").trim();
 
-  if (!body) return "Write a few words first.";
+  if (!body && !allowEmpty) return "Write a few words first.";
   if (body.length > MESSAGE_MAX_LENGTH) {
     return `Keep it to ${MESSAGE_MAX_LENGTH.toLocaleString()} characters or fewer.`;
   }
 
   return "";
+}
+
+export function messagePhotoExtension(mime) {
+  return MESSAGE_PHOTO_TYPES[mime] || "";
+}
+
+export function validateMessagePhoto(file) {
+  if (!file) return "";
+
+  if (!MESSAGE_PHOTO_TYPES[file.type]) {
+    return "Please choose a JPG, PNG, WebP, or GIF image.";
+  }
+
+  if (!Number.isFinite(file.size) || file.size <= 0) {
+    return "That photo looks empty. Please choose another one.";
+  }
+
+  if (file.size > MESSAGE_PHOTO_MAX_BYTES) {
+    return "Please choose a photo smaller than 8 MB.";
+  }
+
+  return "";
+}
+
+export function messagePhotoPath(coupleId, clientId, mime) {
+  const extension = messagePhotoExtension(mime);
+  if (!coupleId || !clientId || !extension) return "";
+  return `${coupleId}/${clientId}.${extension}`;
 }
 
 function firstRow(data) {
@@ -115,14 +163,23 @@ export async function sendMessage(
   coupleId,
   body,
   clientId,
-  replyToId = null
+  replyToId = null,
+  photo = null
 ) {
-  const { data, error } = await supabase.rpc("send_couple_message", {
+  const params = {
     p_couple_id: coupleId,
     p_body: body,
     p_client_id: clientId,
     p_reply_to_id: replyToId,
-  });
+  };
+
+  if (photo) {
+    params.p_photo_path = photo.path;
+    params.p_photo_mime = photo.mime;
+    params.p_photo_size = photo.size;
+  }
+
+  const { data, error } = await supabase.rpc("send_couple_message", params);
 
   if (error) throw error;
 
@@ -249,7 +306,179 @@ const ERROR_MESSAGES = [
   ["m2u_message_not_found", "That message is no longer available."],
   ["m2u_reply_invalid", "The message you replied to is no longer available."],
   ["m2u_reaction_invalid", "That reaction isn't available."],
+  ["m2u_photo_invalid", "Please choose a JPG, PNG, WebP, or GIF image up to 8 MB."],
+  ["m2u_photo_too_large", "That photo is larger than the 8 MB limit."],
+  [
+    "m2u_photo_upload_failed",
+    "That photo couldn't finish uploading. Check your connection and try again.",
+  ],
+  [
+    "m2u_photo_not_uploaded",
+    "The photo didn't finish uploading. Tap Retry to send it again.",
+  ],
 ];
+
+function storageUploadError(status, payload) {
+  const code =
+    status === 413
+      ? "M2U_PHOTO_TOO_LARGE"
+      : status === 415
+        ? "M2U_PHOTO_INVALID"
+        : status === 401
+          ? "M2U_NOT_AUTHENTICATED"
+          : status === 403
+            ? "M2U_NOT_A_MEMBER"
+            : "M2U_PHOTO_UPLOAD_FAILED";
+  const error = new Error(code);
+  error.status = status;
+  error.code = code;
+  error.details = payload?.message || payload?.error || "";
+  return error;
+}
+
+/**
+ * Uploads a message photo with real upload progress. Supabase's storage-js
+ * upload() uses fetch and cannot report progress, so this posts the same
+ * multipart body to the Storage endpoint with XMLHttpRequest while keeping the
+ * publishable key as the only credential embedded in the browser.
+ */
+export async function uploadMessagePhoto(
+  coupleId,
+  clientId,
+  file,
+  mime,
+  onProgress
+) {
+  const path = messagePhotoPath(coupleId, clientId, mime);
+  if (!path || !file) throw new Error("M2U_PHOTO_INVALID");
+
+  const {
+    data: { session },
+    error: sessionError,
+  } = await supabase.auth.getSession();
+  if (sessionError || !session?.access_token) {
+    throw new Error("M2U_NOT_AUTHENTICATED");
+  }
+
+  const supabaseUrl = String(import.meta.env.VITE_SUPABASE_URL || "").replace(
+    /\/+$/,
+    ""
+  );
+  const apikey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || "";
+  if (!supabaseUrl || !apikey) throw new Error("M2U_PHOTO_UPLOAD_FAILED");
+
+  const url = `${supabaseUrl}/storage/v1/object/${MESSAGE_PHOTO_BUCKET}/${path}`;
+  const extension = messagePhotoExtension(mime) || "jpg";
+
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", url, true);
+    request.setRequestHeader("Authorization", `Bearer ${session.access_token}`);
+    request.setRequestHeader("apikey", apikey);
+    request.setRequestHeader("x-upsert", "false");
+
+    request.upload.onprogress = (event) => {
+      if (!event.lengthComputable || event.total <= 0) return;
+      onProgress?.(Math.min(0.99, event.loaded / event.total));
+    };
+
+    request.onerror = () => {
+      reject(new Error("M2U_PHOTO_UPLOAD_FAILED"));
+    };
+    request.onabort = () => {
+      reject(new Error("M2U_PHOTO_UPLOAD_FAILED"));
+    };
+    request.onload = () => {
+      let payload = null;
+      try {
+        payload = JSON.parse(request.responseText || "null");
+      } catch {
+        payload = null;
+      }
+
+      if (request.status >= 200 && request.status < 300) {
+        onProgress?.(1);
+        resolve(path);
+        return;
+      }
+
+      // A retry after a lost response can legitimately hit the same path for
+      // this client id. The send RPC still verifies ownership and metadata.
+      const duplicate =
+        request.status === 409 || String(payload?.statusCode || "") === "409";
+      if (duplicate) {
+        onProgress?.(1);
+        resolve(path);
+        return;
+      }
+
+      reject(storageUploadError(request.status, payload));
+    };
+
+    const form = new FormData();
+    form.append("cacheControl", "3600");
+    form.append("", file, file.name || `photo.${extension}`);
+    request.send(form);
+  });
+}
+
+export async function removeMessagePhotos(paths) {
+  const unique = [...new Set((paths || []).filter(Boolean))];
+  if (unique.length === 0) return;
+
+  for (let index = 0; index < unique.length; index += 100) {
+    const chunk = unique.slice(index, index + 100);
+    const { error } = await supabase.storage
+      .from(MESSAGE_PHOTO_BUCKET)
+      .remove(chunk);
+    if (error) throw error;
+  }
+}
+
+export async function listCouplePhotoPaths(coupleId) {
+  if (!coupleId) return [];
+
+  const { data, error } = await supabase
+    .from("couple_messages")
+    .select("photo_path")
+    .eq("couple_id", coupleId)
+    .not("photo_path", "is", null);
+
+  if (error) throw error;
+
+  return (Array.isArray(data) ? data : [])
+    .map((row) => row.photo_path)
+    .filter(Boolean);
+}
+
+const signedPhotoCache = new Map();
+
+export async function signedMessagePhotoUrl(
+  path,
+  expiresIn = 3600,
+  { force = false } = {}
+) {
+  if (!path) return "";
+
+  const cacheKey = `${path}:${expiresIn}`;
+  const cached = signedPhotoCache.get(cacheKey);
+  if (!force && cached && cached.expiresAt > Date.now() + 60_000) {
+    return cached.url;
+  }
+
+  const { data, error } = await supabase.storage
+    .from(MESSAGE_PHOTO_BUCKET)
+    .createSignedUrl(path, expiresIn);
+
+  if (error || !data?.signedUrl) return "";
+
+  signedPhotoCache.set(cacheKey, {
+    url: data.signedUrl,
+    expiresAt: Date.now() + expiresIn * 1000,
+  });
+
+  return data.signedUrl;
+}
 
 export function messageErrorMessage(
   error,
@@ -266,7 +495,7 @@ export function messageErrorMessage(
     raw.includes("could not find the function") ||
     raw.includes("could not find the table")
   ) {
-    return "Private messaging isn't set up yet. Apply supabase/messaging.sql in the Supabase SQL Editor, then try again.";
+    return "Private messaging isn't set up yet. Apply supabase/messaging.sql, then supabase/photos_pwa_push.sql in the Supabase SQL Editor, then try again.";
   }
 
   for (const [needle, message] of ERROR_MESSAGES) {

@@ -12,9 +12,13 @@ import SignInPage from "./pages/SignInPage";
 import ResetPasswordPage from "./pages/ResetPasswordPage";
 import WelcomePage from "./pages/WelcomePage";
 import MessagesPage from "./pages/MessagesPage";
+import GiftsLettersPage from "./pages/GiftsLettersPage";
 import OnboardingPage from "./pages/OnboardingPage";
 import JoinPage from "./pages/JoinPage";
 import { navigate, useRoute } from "./router";
+import { useAuth } from "./lib/AuthContext";
+import { logError } from "./lib/log";
+import { isPushSupported, pushPermission, syncExistingPushSubscription } from "./lib/push";
 
 const TITLES = {
   "/": "Me to U — A little world made for two",
@@ -28,6 +32,7 @@ const TITLES = {
   "/welcome": "Your little world — Me to U",
   "/dashboard": "Your little world — Me to U",
   "/messages": "Messages — Me to U",
+  "/gifts": "Gifts & love letters — Me to U",
 };
 
 function NotFound() {
@@ -51,7 +56,48 @@ function NotFound() {
 
 export default function App() {
   const route = useRoute();
+  const { user } = useAuth();
   const [toast, setToast] = useState("");
+
+  // Re-attach an already-granted browser push subscription to the signed-in
+  // account on app load/sign-in. This never prompts for permission.
+  useEffect(() => {
+    if (!user?.id || !isPushSupported() || pushPermission() !== "granted") {
+      return;
+    }
+    syncExistingPushSubscription().catch((error) => {
+      logError("push:auto-sync", error);
+    });
+  }, [user?.id]);
+
+  // Notification clicks ask the service worker to focus this window and post
+  // a safe in-app route so React Router updates without a full reload.
+  useEffect(() => {
+    if (
+      typeof navigator === "undefined" ||
+      !("serviceWorker" in navigator)
+    ) {
+      return undefined;
+    }
+
+    const handleMessage = (event) => {
+      const data = event.data;
+      if (!data || data.type !== "M2U_NAVIGATE") return;
+      if (
+        typeof data.url !== "string" ||
+        !data.url.startsWith("/") ||
+        data.url.startsWith("//")
+      ) {
+        return;
+      }
+      navigate(data.url);
+    };
+
+    navigator.serviceWorker.addEventListener("message", handleMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener("message", handleMessage);
+    };
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -70,6 +116,7 @@ export default function App() {
   const isJoin = route === "/join";
   const isDashboard = route === "/welcome" || route === "/dashboard";
   const isMessages = route === "/messages";
+  const isGifts = route === "/gifts";
 
   let page = <NotFound />;
   if (route === "/") page = <LandingPage />;
@@ -80,6 +127,7 @@ export default function App() {
   else if (isJoin) page = <JoinPage onNotify={setToast} />;
   else if (isDashboard) page = <WelcomePage onNotify={setToast} />;
   else if (isMessages) page = <MessagesPage />;
+  else if (isGifts) page = <GiftsLettersPage />;
 
   const navbarVariant = isSignIn || isReset || isJoin
     ? "signin"
