@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Analytics } from "@vercel/analytics/react";
 import Backdrop from "./components/Backdrop";
 import FloatingHearts from "./components/FloatingHearts";
 import Navbar from "./components/Navbar";
@@ -143,6 +144,7 @@ export default function App() {
       {page}
       <Footer />
       <Toast message={toast} />
+      <Analytics />
     </div>
   );
 }
